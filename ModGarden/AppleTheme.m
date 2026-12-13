@@ -647,9 +647,14 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
     NSString *chosen = _selectedLang ?: @"en";
     sdvSetLauncherLanguage(chosen, YES);
     void (^done)(NSString *) = _onComplete;
-    [self dismissViewControllerAnimated:YES completion:^{
+    _onComplete = nil;
+    if (self.presentingViewController) {
+        [self dismissViewControllerAnimated:YES completion:^{
+            if (done) done(chosen);
+        }];
+    } else {
         if (done) done(chosen);
-    }];
+    }
 }
 @end
 

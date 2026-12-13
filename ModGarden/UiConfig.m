@@ -126,15 +126,21 @@ static long long sdvNextRev(void) {
         }
     }
 
-    // 2. Read .garden/touch_overlay_config.json via NSJSONSerialization (Bug #31)
+    // 2. Read .garden/touch_overlay_config.json via NSJSONSerialization (BOM + JSON5 safe on iOS 14-27+)
     NSString *ovPath = [gd stringByAppendingPathComponent:@"touch_overlay_config.json"];
     NSData *ovData = [NSData dataWithContentsOfFile:ovPath];
     if (ovData.length) {
+        const unsigned char *ob = (const unsigned char *)ovData.bytes;
+        if (ovData.length >= 3 && ob[0] == 0xEF && ob[1] == 0xBB && ob[2] == 0xBF) {
+            ovData = [ovData subdataWithRange:NSMakeRange(3, ovData.length - 3)];
+        }
+        NSData *ovSan = stripJson5ForIOS14(ovData);
         NSJSONReadingOptions opts = 0;
         if (@available(iOS 15.0, *)) {
             opts |= NSJSONReadingJSON5Allowed;
         }
-        id obj = [NSJSONSerialization JSONObjectWithData:ovData options:opts error:nil];
+        id obj = [NSJSONSerialization JSONObjectWithData:ovSan options:opts error:nil];
+        if (!obj) obj = [NSJSONSerialization JSONObjectWithData:ovData options:opts error:nil];
         if ([obj isKindOfClass:NSDictionary.class]) {
             NSDictionary *dict = (NSDictionary *)obj;
             for (id rawKey in dict) {

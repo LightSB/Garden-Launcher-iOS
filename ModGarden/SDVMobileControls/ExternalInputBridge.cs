@@ -372,6 +372,7 @@ namespace SDVMobileControls
             _rStickModHoldLeftDown = false;
             _rStickModHoldRightDown = false;
             SyncMonoGameKeyboardKeys(forceClear: true);
+            FlushReleasedMouseState();
 
             if (!nowSuppressed)
             {
@@ -462,6 +463,11 @@ namespace SDVMobileControls
                 _gpDragMoved = false;
                 _lastRightStickStepMs = 0;
                 PushRumbleToNative(0f, 0f);
+            }
+
+            if (prev == ExternalInputMode.KeyboardMouse || prev == ExternalInputMode.Gamepad)
+            {
+                FlushReleasedMouseState();
             }
 
             if (next == ExternalInputMode.Gamepad || prev == ExternalInputMode.Gamepad)
@@ -1211,6 +1217,8 @@ namespace SDVMobileControls
 
                     if (thirdPartyMouseActive)
                     {
+                        bool prevHoldL = _rStickModHoldLeftDown;
+                        bool prevHoldR = _rStickModHoldRightDown;
                         // Hold-capable real mouse button synthesis so GMCM sliders, checkboxes, dropdowns & scrollbars work!
                         if (aRising || r3Rising)
                         {
@@ -1233,6 +1241,9 @@ namespace SDVMobileControls
                             _rStickModHoldRightDown = false;
                         if (_rStickModHoldRightDown)
                             SuppressGamepadXButtonThisFrame = true;
+
+                        if ((prevHoldL && !_rStickModHoldLeftDown) || (prevHoldR && !_rStickModHoldRightDown))
+                            FlushReleasedMouseState();
                     }
                     else if (r3Rising || aRising)
                     {
@@ -1248,8 +1259,12 @@ namespace SDVMobileControls
                 }
                 else
                 {
-                    _rStickModHoldLeftDown = false;
-                    _rStickModHoldRightDown = false;
+                    if (_rStickModHoldLeftDown || _rStickModHoldRightDown)
+                    {
+                        _rStickModHoldLeftDown = false;
+                        _rStickModHoldRightDown = false;
+                        FlushReleasedMouseState();
+                    }
 
                     // B) Item Drop Fix (-99998 region_dropItem or R-stick cursor outside menu frame on scaled iPhone UI!)
                     bool onDropSpot = (!IsRightStickMenuCursorActive && (curSnapId == -99998 || (rawMenu is MenuWithInventory mwiDrop && curSnap != null && curSnap == mwiDrop.dropItemInvisibleButton))) ||
@@ -1548,9 +1563,14 @@ namespace SDVMobileControls
                 OnSuppressionTransition(prevSup, curSup);
             }
 
+            bool prevMouseConn = _mouseConnected;
             _gpConnected = Marshal.ReadInt32(_snapBuf, OffGpConnected) != 0;
             _kbConnected = Marshal.ReadInt32(_snapBuf, OffKbConnected) != 0;
             _mouseConnected = Marshal.ReadInt32(_snapBuf, OffMouseConnected) != 0;
+            if (prevMouseConn && !_mouseConnected)
+            {
+                FlushReleasedMouseState();
+            }
 
             uint gpSeq = unchecked((uint)Marshal.ReadInt32(_snapBuf, OffGpActivitySeq));
             uint kbSeq = unchecked((uint)Marshal.ReadInt32(_snapBuf, OffKbActivitySeq));
@@ -1681,6 +1701,48 @@ namespace SDVMobileControls
                 Type t = inp.GetType();
                 _sInputControllerField = t.GetField("<ControllerState>k__BackingField", instAny);
                 _sInputMouseField = t.GetField("<MouseState>k__BackingField", instAny);
+            }
+            catch { }
+        }
+
+        private void FlushReleasedMouseState()
+        {
+            MouseState prev = CurrentMouseState;
+            MouseState released = new MouseState(
+                prev.X, prev.Y, _scrollWheelValue,
+                ButtonState.Released, ButtonState.Released, ButtonState.Released,
+                ButtonState.Released, ButtonState.Released);
+            CurrentMouseState = released;
+            try
+            {
+                InputState inp = Game1.input;
+                if (inp != null)
+                {
+                    EnsureSInputFieldsResolved(inp);
+                    if (InputCurrentMouseField != null)
+                        InputCurrentMouseField.SetValue(inp, released);
+                    if (_sInputMouseField != null)
+                        _sInputMouseField.SetValue(inp, released);
+                }
+                if (MousePrimaryWindowField != null)
+                {
+                    object win = MousePrimaryWindowField.GetValue(null);
+                    if (win != null)
+                    {
+                        if (!_windowMouseMemberResolved)
+                        {
+                            _windowMouseMemberResolved = true;
+                            Type wt = win.GetType();
+                            const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                            _windowMouseStateField = wt.GetField("MouseState", any);
+                            _windowMouseStateProp = wt.GetProperty("MouseState", any);
+                        }
+                        if (_windowMouseStateField != null)
+                            _windowMouseStateField.SetValue(win, released);
+                        else if (_windowMouseStateProp != null && _windowMouseStateProp.CanWrite)
+                            _windowMouseStateProp.SetValue(win, released);
+                    }
+                }
             }
             catch { }
         }

@@ -41,10 +41,46 @@ namespace SDVMobileControls
         private static Texture2D _pxJoyTicks;
         private static Texture2D _smoothFill9;
         private static Texture2D _smoothBorder9;
+        private static Texture2D _smoothCircleFill;
+        private static Texture2D _smoothCircleRing;
         private const int SmoothTexSz = 32;
         private const int SmoothCornerPx = 11;
 
         public static int Step(int vpH) => Math.Max(2, vpH / 380);
+
+        public static void EnsureSmoothCircleTextures(GraphicsDevice gd)
+        {
+            if (gd == null) return;
+            if (_smoothCircleFill != null && !_smoothCircleFill.IsDisposed && _smoothCircleRing != null && !_smoothCircleRing.IsDisposed) return;
+
+            const int sz = 64;
+            const float half = (sz - 1) * 0.5f;
+            const float outerR = sz * 0.5f - 1.5f;
+            const float borderW = 2.6f;
+
+            var fillData = new Color[sz * sz];
+            var ringData = new Color[sz * sz];
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float dx = x - half;
+                    float dy = y - half;
+                    float d = MathF.Sqrt(dx * dx + dy * dy);
+                    float sd = d - outerR;
+                    float fillA = Math.Clamp(0.55f - sd * 0.85f, 0f, 1f);
+                    float innerA = Math.Clamp(0.55f - (sd + borderW) * 0.85f, 0f, 1f);
+                    float ringA = Math.Clamp(fillA - innerA, 0f, 1f);
+                    int idx = y * sz + x;
+                    fillData[idx] = fillA > 0.002f ? (Color.White * fillA) : Color.Transparent;
+                    ringData[idx] = ringA > 0.002f ? (Color.White * ringA) : Color.Transparent;
+                }
+            }
+            _smoothCircleFill = new Texture2D(gd, sz, sz);
+            _smoothCircleFill.SetData(fillData);
+            _smoothCircleRing = new Texture2D(gd, sz, sz);
+            _smoothCircleRing.SetData(ringData);
+        }
 
         public static void EnsureSmooth9SliceTextures(GraphicsDevice gd)
         {
@@ -419,8 +455,9 @@ namespace SDVMobileControls
             }
 
             // Shape 2: Crisp Circular PC Key Button (1:1 circle honoring PcKeyStyle / PcKeyColor / PcKeyOpacity!)
-            EnsurePixelCircleTextures(sb.GraphicsDevice);
             int style = PcKeyStyle;
+            if (style == 1) EnsureSmoothCircleTextures(sb.GraphicsDevice);
+            EnsurePixelCircleTextures(sb.GraphicsDevice);
             Color baseCol = PcKeyColor;
             if (pressed)
             {
@@ -441,18 +478,32 @@ namespace SDVMobileControls
             var outerR = new Rectangle(circR.X - px, circR.Y - px, circR.Width + px * 2, circR.Height + px * 2);
             var shadowR = new Rectangle(circR.X, circR.Y + Math.Max(2, px), circR.Width, circR.Height);
 
-            if (_pxCircleFill != null && _pxCircleRing != null)
+            Texture2D cFill = (style == 1 && _smoothCircleFill != null) ? _smoothCircleFill : _pxCircleFill;
+            Texture2D cRing = (style == 1 && _smoothCircleRing != null) ? _smoothCircleRing : _pxCircleRing;
+            if (cFill != null && cRing != null)
             {
-                Color fillCol = style == 1 ? baseCol * (0.86f * finalAlpha) : baseCol * (0.94f * finalAlpha);
-                Color outerCol = ShiftBrightness(baseCol, 0.34f, -18) * (0.94f * finalAlpha);
-                Color rimCol = pressed
-                    ? new Color(255, 232, 138) * (0.96f * finalAlpha)
-                    : ShiftBrightness(baseCol, 1.48f, 36) * (0.86f * finalAlpha);
-
-                sb.Draw(_pxCircleFill, shadowR, new Color(12, 8, 6) * (0.34f * finalAlpha));
-                sb.Draw(_pxCircleRing, outerR, outerCol);
-                sb.Draw(_pxCircleFill, circR, fillCol);
-                sb.Draw(_pxCircleRing, circR, rimCol);
+                if (style == 1)
+                {
+                    Color rimCol = pressed
+                        ? new Color(255, 236, 168) * Math.Clamp(finalAlpha + 0.12f, 0.35f, 1.0f)
+                        : (lightSurface
+                            ? new Color(36, 46, 64) * (0.34f * finalAlpha)
+                            : Color.White * (0.48f * finalAlpha));
+                    sb.Draw(cFill, shadowR, Color.Black * (0.26f * finalAlpha));
+                    sb.Draw(cFill, circR, baseCol * (0.86f * finalAlpha));
+                    sb.Draw(cRing, circR, rimCol);
+                }
+                else
+                {
+                    Color outerCol = ShiftBrightness(baseCol, 0.34f, -18) * (0.94f * finalAlpha);
+                    Color rimCol = pressed
+                        ? new Color(255, 232, 138) * (0.96f * finalAlpha)
+                        : ShiftBrightness(baseCol, 1.48f, 36) * (0.86f * finalAlpha);
+                    sb.Draw(cFill, shadowR, new Color(12, 8, 6) * (0.34f * finalAlpha));
+                    sb.Draw(cRing, outerR, outerCol);
+                    sb.Draw(cFill, circR, baseCol * (0.94f * finalAlpha));
+                    sb.Draw(cRing, circR, rimCol);
+                }
             }
 
             if (!string.IsNullOrEmpty(label))
@@ -503,6 +554,107 @@ namespace SDVMobileControls
                     bridge.DrawCenteredString(sb, pixel, label, txSh, shCol, fs);
                     bridge.DrawCenteredString(sb, pixel, label, txR, ink, fs);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Measures text with Game1.smallFont, automatically folding Vietnamese diacritics to ASCII if
+        /// vanilla English SmallFont throws MissingGlyph (no Vietnamese font mod installed).
+        /// </summary>
+        public static Vector2 MeasureSmallFontSafe(string text, float scale, out string resolvedText)
+        {
+            resolvedText = text;
+            if (string.IsNullOrEmpty(text) || Game1.smallFont == null)
+                return Vector2.Zero;
+            try
+            {
+                return Game1.smallFont.MeasureString(text) * scale;
+            }
+            catch
+            {
+                string ascii = GardenLang.ToAsciiSafe(text);
+                resolvedText = ascii;
+                if (string.IsNullOrEmpty(ascii))
+                    return Vector2.Zero;
+                try { return Game1.smallFont.MeasureString(ascii) * scale; }
+                catch { return new Vector2(ascii.Length * 12f * scale, 24f * scale); }
+            }
+        }
+
+        /// <summary>
+        /// Draws text with Utility.drawTextWithShadow using Game1.smallFont, transparently retrying
+        /// with ASCII-folded Vietnamese text when vanilla English SmallFont lacks Vietnamese glyphs.
+        /// </summary>
+        public static bool DrawSmallFontSafe(SpriteBatch sb, string text, Vector2 pos, Color color, float scale)
+        {
+            if (sb == null || string.IsNullOrEmpty(text) || Game1.smallFont == null)
+                return false;
+            try
+            {
+                Utility.drawTextWithShadow(sb, text, Game1.smallFont, pos, color, scale);
+                return true;
+            }
+            catch
+            {
+                string ascii = GardenLang.ToAsciiSafe(text);
+                if (!string.IsNullOrEmpty(ascii) && !string.Equals(ascii, text, StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        Utility.drawTextWithShadow(sb, ascii, Game1.smallFont, pos, color, scale);
+                        return true;
+                    }
+                    catch { }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Draws centered text fitted cleanly inside rectangle r with full Vietnamese glyph fallback
+        /// (Game1.smallFont original -> Game1.smallFont ASCII-folded -> 5x7 OverlayFont ASCII-folded).
+        /// </summary>
+        public static void DrawCenteredSmallFontSafe(
+            SpriteBatch sb,
+            Texture2D pixel,
+            PadBridge bridge,
+            string text,
+            Rectangle r,
+            Color color,
+            float scale,
+            int fallbackFs)
+        {
+            if (sb == null || string.IsNullOrEmpty(text))
+                return;
+
+            if (Game1.smallFont != null && r.Width >= 10 && r.Height >= 8)
+            {
+                Vector2 sz = MeasureSmallFontSafe(text, scale, out string drawStr);
+                if (!string.IsNullOrEmpty(drawStr) && sz.X > 0.5f && sz.Y > 0.5f)
+                {
+                    float maxW = Math.Max(8f, r.Width - 10f);
+                    if (sz.X > maxW)
+                    {
+                        float fit = maxW / sz.X;
+                        scale *= fit;
+                        sz *= fit;
+                    }
+                    float maxH = Math.Max(8f, r.Height - 4f);
+                    if (sz.Y > maxH)
+                    {
+                        float fit = maxH / sz.Y;
+                        scale *= fit;
+                        sz *= fit;
+                    }
+                    Vector2 pos = new Vector2(r.X + (r.Width - sz.X) * 0.5f, r.Y + (r.Height - sz.Y) * 0.5f + 1f);
+                    if (DrawSmallFontSafe(sb, drawStr, pos, color, scale))
+                        return;
+                }
+            }
+
+            if (bridge != null && pixel != null)
+            {
+                bridge.DrawCenteredString(sb, pixel, GardenLang.ToAsciiSafe(text), r, color, Math.Max(1, fallbackFs));
             }
         }
 
@@ -561,25 +713,7 @@ namespace SDVMobileControls
             if (string.IsNullOrEmpty(text))
                 return;
 
-            try
-            {
-                if (Game1.smallFont != null)
-                {
-                    Vector2 sz = Game1.smallFont.MeasureString(text) * fontScale;
-                    if (sz.X > r.Width - 12 && sz.X > 1f)
-                    {
-                        float fit = (r.Width - 12f) / sz.X;
-                        fontScale *= fit;
-                        sz *= fit;
-                    }
-                    Vector2 pos = new Vector2(r.X + (r.Width - sz.X) * 0.5f, r.Y + (r.Height - sz.Y) * 0.5f + 1f);
-                    Utility.drawTextWithShadow(sb, text, Game1.smallFont, pos, Game1.textColor, fontScale);
-                    return;
-                }
-            }
-            catch { }
-
-            bridge?.DrawCenteredString(sb, pixel, text, r, Game1.textColor, Math.Max(1, vpH / 300));
+            DrawCenteredSmallFontSafe(sb, pixel, bridge, text, r, Game1.textColor, fontScale, Math.Max(1, vpH / 300));
         }
 
         public static void DrawNativeCloseX(SpriteBatch sb, Rectangle r, float alpha = 1f)

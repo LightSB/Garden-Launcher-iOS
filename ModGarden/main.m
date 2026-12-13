@@ -642,7 +642,8 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
             pretty = pd ? [[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] : @"";
         }
         if (!pretty.length) {
-            NSData *rawF = sdvNormalizeJsonDataToUtf8(readFile(self.configPath));
+            NSData *rawDisk = [NSData dataWithContentsOfFile:self.configPath options:0 error:nil];
+            NSData *rawF = rawDisk.length ? sdvNormalizeJsonDataToUtf8(rawDisk) : nil;
             pretty = (rawF.length ? [[NSString alloc] initWithData:rawF encoding:NSUTF8StringEncoding] : nil) ?: @"{}";
         }
         UITextView *tv = [UITextView new];
@@ -869,6 +870,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     BOOL _choosingFolder;
     BOOL _importingGameData;
     BOOL _importingSave;
+    BOOL _pickedAsCopy;
 
     // Live UI Studio refs
     SDVUiConfig *_uiCfg;
@@ -969,7 +971,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 
 -(void)onLanguageChanged:(NSNotification *)n {
     (void)n;
-    if (!self.isViewLoaded || !_pane) return;
+    if (!self.isViewLoaded || !_pane || _veil) return;
     [self updateSidebarChrome];
     [self renderAll:YES];
 }
@@ -3275,9 +3277,10 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
         tf.autocorrectionType = UITextAutocorrectionTypeNo;
     }];
     [ac addAction:[UIAlertAction actionWithTitle:SDVL(@"Cancel", @"Hủy") style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAc = ac;
     [ac addAction:[UIAlertAction actionWithTitle:SDVL(@"Apply", @"Áp dụng") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         (void)a;
-        NSString *raw = ac.textFields.firstObject.text ?: @"";
+        NSString *raw = weakAc.textFields.firstObject.text ?: @"";
         NSString *norm = [SDVMobileCtrlConfig normalizeHex:raw fallback:nil];
         if (!norm.length) {
             self->_message = SDVL(@"Invalid HEX color — use 6 hex digits (0–9, A–F).", @"Mã HEX chưa hợp lệ — hãy nhập đúng 6 ký tự (0–9, A–F).");
@@ -4607,9 +4610,10 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
             tf.autocapitalizationType = UITextAutocapitalizationTypeWords;
         }];
         [inp addAction:[UIAlertAction actionWithTitle:SDVL(@"Cancel", @"Hủy") style:UIAlertActionStyleCancel handler:nil]];
+        __weak UIAlertController *weakInp = inp;
         [inp addAction:[UIAlertAction actionWithTitle:SDVL(@"Save", @"Lưu") style:UIAlertActionStyleDefault handler:^(UIAlertAction *ac) {
             (void)ac;
-            NSString *pName = [inp.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            NSString *pName = [weakInp.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!pName.length) return;
             [s work:SDVL(@"Saving profile…", @"Đang lưu Hồ sơ…") action:^{
                 [s access:YES block:^(NSURL *r) {
@@ -4895,7 +4899,20 @@ static NSArray<UTType *> *sdvAllArchivePickerTypes(void) {
     }
 }
 
+static BOOL sdvIsAppOwnedTempOrInboxPath(NSString *path, NSString *docsPath) {
+    if (!path.length) return NO;
+    NSString *std = path.stringByStandardizingPath;
+    NSString *appTmp = NSTemporaryDirectory().stringByStandardizingPath;
+    if (appTmp.length && [std hasPrefix:appTmp]) return YES;
+    if (docsPath.length) {
+        NSString *appInbox = [docsPath.stringByStandardizingPath stringByAppendingPathComponent:@"Inbox"];
+        if (appInbox.length && [std hasPrefix:appInbox]) return YES;
+    }
+    return NO;
+}
+
 -(void)picker:(NSArray *)types copy:(BOOL)copy multi:(BOOL)multi {
+    _pickedAsCopy = copy;
     UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:copy];
     p.allowsMultipleSelection = multi;
     p.modalPresentationStyle = UIModalPresentationFormSheet;
@@ -4917,6 +4934,7 @@ static NSArray<UTType *> *sdvAllArchivePickerTypes(void) {
 
 -(void)handlePickedURLs:(NSArray<NSURL *> *)urls {
     _message = nil;
+    BOOL pickedAsCopy = _pickedAsCopy;
     if (_choosingFolder) {
         _root = urls.firstObject; _library = nil; _last = nil; [self refresh]; return;
     }
@@ -4924,18 +4942,23 @@ static NSArray<UTType *> *sdvAllArchivePickerTypes(void) {
         _importingSave = NO;
         _tab = 2;
         __block NSDictionary *res = nil;
+        __block NSArray<NSDictionary *> *newSaves = nil;
+        NSString *docsRoot = _root.path;
         [self work:SDVL(@"Importing & normalizing save…", @"Đang giải nén & chuẩn hóa File Save…") action:^{
             @try {
-                res = sdvImportSavesFromURLs(urls, self->_root.path);
+                res = sdvImportSavesFromURLs(urls, docsRoot);
             } @finally {
-                for (NSURL *u in urls) {
-                    if ([u.path containsString:@"/tmp/"] || [u.path containsString:@"/Inbox/"]) {
-                        [fm() removeItemAtURL:u error:nil];
+                if (pickedAsCopy) {
+                    for (NSURL *u in urls) {
+                        if (sdvIsAppOwnedTempOrInboxPath(u.path, docsRoot)) {
+                            [fm() removeItemAtURL:u error:nil];
+                        }
                     }
                 }
             }
-            self->_savesList = sdvListSaves(self->_root.path);
+            newSaves = sdvListSaves(docsRoot);
         } done:^{
+            if (newSaves) self->_savesList = newSaves;
             self->_message = res[@"message"] ?: SDVL(@"Save imported successfully!", @"Đã nhập File Save thành công!");
             self->_messageIsError = NO;
             [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
@@ -4946,18 +4969,19 @@ static NSArray<UTType *> *sdvAllArchivePickerTypes(void) {
     if (_importingGameData) {
         _importingGameData = NO;
         NSURL *zipUrl = urls.firstObject;
+        NSString *docsRoot = _root.path;
         __block NSUInteger extracted = 0;
         [self work:SDVL(@"Extracting game data & Content… (15–40s)", @"Đang giải nén dữ liệu game / Content… (15–40 giây)") action:^{
             BOOL scoped = [zipUrl startAccessingSecurityScopedResource];
             @try {
-                extracted = importGameDataZip(zipUrl, self->_root.path);
+                extracted = importGameDataZip(zipUrl, docsRoot);
             } @finally {
                 if (scoped) [zipUrl stopAccessingSecurityScopedResource];
-                if ([zipUrl.path containsString:@"/tmp/"] || [zipUrl.path containsString:@"/Inbox/"]) {
+                if (pickedAsCopy && sdvIsAppOwnedTempOrInboxPath(zipUrl.path, docsRoot)) {
                     [fm() removeItemAtURL:zipUrl error:nil];
                 }
             }
-            if ([gameDataStatus(self->_root.path)[@"ready"] boolValue]) {
+            if ([gameDataStatus(docsRoot)[@"ready"] boolValue]) {
                 [self scan:self->_root];
             }
         } done:^{
@@ -4992,6 +5016,8 @@ static NSArray<UTType *> *sdvAllArchivePickerTypes(void) {
     NSString *msg = (urls.count > 1)
         ? [NSString stringWithFormat:SDVL(@"Extracting %lu mod packages…", @"Đang giải nén %lu gói mod…"), (unsigned long)urls.count]
         : SDVL(@"Extracting & inspecting package…", @"Đang giải nén & kiểm tra gói…");
+    NSString *docsRoot = _root.path;
+    __block NSMutableArray<NSString *> *addedNames = [NSMutableArray array];
     [self work:msg action:^{
         if (!append) removeItem(self->_stage);
         mkdirs(self->_stage);
@@ -5002,14 +5028,14 @@ static NSArray<UTType *> *sdvAllArchivePickerTypes(void) {
                 unpack(u, sub);
             } @finally {
                 if (scoped) [u stopAccessingSecurityScopedResource];
-                NSString *up = u.path ?: @"";
-                if ([up containsString:@"/tmp/"] || [up containsString:@"/Inbox/"] || [up containsString:@"-Inbox/"]) {
-                    sdvRemoveItemQuiet(up);
+                if (pickedAsCopy && sdvIsAppOwnedTempOrInboxPath(u.path, docsRoot)) {
+                    sdvRemoveItemQuiet(u.path);
                 }
             }
-            [self->_stagedFiles addObject:u.lastPathComponent ?: @"mod.zip"];
+            [addedNames addObject:u.lastPathComponent ?: @"mod.zip"];
         }
     } done:^{
+        [self->_stagedFiles addObjectsFromArray:addedNames];
         [self prepare];
     }];
 }

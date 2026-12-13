@@ -172,7 +172,8 @@ __attribute__((visibility("default")))
 int32_t Java_org_lwjgl_util_lz4_LZ4_nLZ4_1decompress_1safe(void *env, void *cls, const uint8_t *src, uint8_t *dst, int32_t compressedSize, int32_t dstCapacity) {
     (void)env; (void)cls;
     if (!src || !dst || compressedSize < 0 || dstCapacity < 0) return -1;
-    if (dstCapacity == 0) return 0;
+    if (dstCapacity == 0 || compressedSize == 0) return 0;
+    if (compressedSize == 1 && src[0] == 0) return 0;
     sdvEnsureLibCompression();
     if (!gSdvCompDecode) return -1;
     size_t n = gSdvCompDecode(dst, (size_t)dstCapacity, src, (size_t)compressedSize, NULL, 0x101 /* COMPRESSION_LZ4_RAW */);
@@ -427,6 +428,19 @@ static void sdvInitBootAndCrashLogging(NSString *docsPath) {
 }
 
 // ---- Native iOS Audio Session Manager (Playback by default, or Ambient if user enables Respect Mute Switch!) ----
+static volatile int32_t gSdvAudioResumeSeq = 0;
+static volatile int32_t gSdvAudioInterrupted = 0;
+
+__attribute__((visibility("default")))
+int32_t sdv_get_audio_resume_seq(void) {
+    return __atomic_load_n(&gSdvAudioResumeSeq, __ATOMIC_ACQUIRE);
+}
+
+__attribute__((visibility("default")))
+int32_t sdv_is_audio_interrupted(void) {
+    return __atomic_load_n(&gSdvAudioInterrupted, __ATOMIC_ACQUIRE);
+}
+
 static void sdvEnsureAudioSession(const char *reason) {
     @try {
         AVAudioSession *s = AVAudioSession.sharedInstance;
@@ -434,21 +448,34 @@ static void sdvEnsureAudioSession(const char *reason) {
         NSError *actErr = nil;
         BOOL respectMute = [NSUserDefaults.standardUserDefaults boolForKey:@"sdv_respect_mute_v1"];
         AVAudioSessionCategory targetCat = respectMute ? AVAudioSessionCategoryAmbient : AVAudioSessionCategoryPlayback;
-        AVAudioSessionCategoryOptions targetOpts = AVAudioSessionCategoryOptionMixWithOthers;
+        // AVAudioSessionCategoryAmbient already mixes with other apps natively; passing MixWithOthers to Ambient fails with OSStatus -50!
+        AVAudioSessionCategoryOptions targetOpts = respectMute ? 0 : AVAudioSessionCategoryOptionMixWithOthers;
         BOOL forceReset = (!reason ||
                            strcmp(reason, "constructor") == 0 ||
                            strcmp(reason, "interruption-ended") == 0 ||
+                           strcmp(reason, "media-services-reset") == 0 ||
                            strcmp(reason, "mute-switch-pref-changed") == 0);
-        BOOL catMatches = (s.category && [s.category isEqualToString:targetCat] &&
-                           ((s.categoryOptions & targetOpts) == targetOpts));
+        BOOL isResumeEvent = (reason &&
+                              (strcmp(reason, "interruption-ended") == 0 ||
+                               strcmp(reason, "media-services-reset") == 0 ||
+                               strcmp(reason, "route-change") == 0 ||
+                               strcmp(reason, "did-become-active") == 0 ||
+                               strcmp(reason, "did-become-active-settled") == 0 ||
+                               strcmp(reason, "mute-switch-pref-changed") == 0));
+        BOOL optsMatch = (targetOpts == 0) ? (s.categoryOptions == 0) : ((s.categoryOptions & targetOpts) == targetOpts);
+        BOOL catMatches = (s.category && [s.category isEqualToString:targetCat] && optsMatch);
         if (forceReset || !catMatches) {
             [s setCategory:targetCat
                       mode:AVAudioSessionModeDefault
                    options:targetOpts
                      error:&catErr];
             [s setActive:YES error:&actErr];
-        } else if (strcmp(reason, "route-change") == 0 || strcmp(reason, "did-become-active") == 0) {
+        } else if (strcmp(reason, "route-change") == 0 || strcmp(reason, "did-become-active") == 0 || strcmp(reason, "did-become-active-settled") == 0) {
             [s setActive:YES error:&actErr];
+        }
+        if (isResumeEvent) {
+            __atomic_store_n(&gSdvAudioInterrupted, 0, __ATOMIC_RELEASE);
+            __atomic_fetch_add(&gSdvAudioResumeSeq, 1, __ATOMIC_RELEASE);
         }
         NSString *outPort = s.currentRoute.outputs.firstObject.portType ?: @"none";
         sdvBootLogFmt([NSString stringWithFormat:
@@ -2787,6 +2814,7 @@ static SDVGardenGestureHost *gSdvGardenHost = nil;
 static void sdvExtInputStart(void);
 static void sdvExtInputAttachWindow(UIWindow *win);
 static void sdvExtSetGardenOpen(BOOL open);
+static void sdvExtUpdateWindowSize(CGFloat w, CGFloat h);
 
 // ---- Native UIWindowSceneDelegate for iOS 14 – iOS 26 & iOS 27 Mandatory Scene Lifecycle ----
 @interface SDVKeyboardAlertWindow : UIWindow
@@ -2947,6 +2975,7 @@ static inline BOOL sdvIsJitGuideMode(void) {
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onAudioModeChanged) name:@"SDVAudioModeChangedNotification" object:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onAudioInterruption:) name:AVAudioSessionInterruptionNotification object:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onAudioRouteChange:) name:AVAudioSessionRouteChangeNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onAudioMediaServicesReset:) name:AVAudioSessionMediaServicesWereResetNotification object:nil];
     }
     return self;
 }
@@ -3033,6 +3062,7 @@ static inline BOOL sdvIsJitGuideMode(void) {
     if (!game) return;
     CGSize sz = game.bounds.size;
     if (sz.width < 100.0 || sz.height < 100.0) return;
+    sdvExtUpdateWindowSize(sz.width, sz.height);
 
     UIEdgeInsets ins = game.safeAreaInsets;
     if (game.rootViewController.view) {
@@ -3111,9 +3141,26 @@ static inline BOOL sdvIsJitGuideMode(void) {
 
 -(void)onAudioInterruption:(NSNotification *)n {
     NSNumber *t = n.userInfo[AVAudioSessionInterruptionTypeKey];
-    if (t && t.unsignedIntegerValue == AVAudioSessionInterruptionTypeEnded) {
-        sdvEnsureAudioSession("interruption-ended");
+    if (!t) return;
+    NSUInteger typeVal = t.unsignedIntegerValue;
+    if (typeVal == AVAudioSessionInterruptionTypeBegan) {
+        __atomic_store_n(&gSdvAudioInterrupted, 1, __ATOMIC_RELEASE);
+    } else if (typeVal == AVAudioSessionInterruptionTypeEnded) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __atomic_store_n(&gSdvAudioInterrupted, 0, __ATOMIC_RELEASE);
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+            sdvEnsureAudioSession("interruption-ended");
+        });
     }
+}
+
+-(void)onAudioMediaServicesReset:(NSNotification *)n {
+    (void)n;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __atomic_store_n(&gSdvAudioInterrupted, 0, __ATOMIC_RELEASE);
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+        sdvEnsureAudioSession("media-services-reset");
+    });
 }
 
 -(void)onAudioRouteChange:(NSNotification *)n {
@@ -3183,6 +3230,12 @@ static inline BOOL sdvIsJitGuideMode(void) {
     return fallback;
 }
 
+static BOOL sdvIsSystemOverlayWindow(UIWindow *w) {
+    if (!w) return YES;
+    NSString *cls = NSStringFromClass(w.class);
+    return ([cls hasPrefix:@"UITextEffects"] || [cls hasPrefix:@"_UI"] || [cls containsString:@"RemoteKeyboard"]);
+}
+
 -(UIWindow *)gameWindow {
     UIWindow *fallback = nil;
     UIWindow *hostFallback = nil;
@@ -3193,7 +3246,7 @@ static inline BOOL sdvIsJitGuideMode(void) {
         BOOL fg = (st == UISceneActivationStateForegroundActive || st == UISceneActivationStateForegroundInactive);
         if (@available(iOS 15.0, *)) {
             UIWindow *kw = ws.keyWindow;
-            if (kw && ![self isOwnWindow:kw] && !kw.hidden && kw.windowLevel < UIWindowLevelAlert && kw.rootViewController) {
+            if (kw && ![self isOwnWindow:kw] && !sdvIsSystemOverlayWindow(kw) && !kw.hidden && kw.windowLevel < UIWindowLevelAlert && kw.rootViewController) {
                 if ([kw isKindOfClass:SDVSceneHostWindow.class]) {
                     if (!hostFallback) hostFallback = kw;
                 } else if (fg) {
@@ -3204,7 +3257,7 @@ static inline BOOL sdvIsJitGuideMode(void) {
             }
         }
         for (UIWindow *w in ws.windows) {
-            if ([self isOwnWindow:w] || w.hidden) continue;
+            if ([self isOwnWindow:w] || sdvIsSystemOverlayWindow(w) || w.hidden) continue;
             if (w.windowLevel >= UIWindowLevelAlert) continue;
             if (!w.rootViewController) continue;
             if ([w isKindOfClass:SDVSceneHostWindow.class]) {
@@ -3220,7 +3273,7 @@ static inline BOOL sdvIsJitGuideMode(void) {
     id<UIApplicationDelegate> appDel = UIApplication.sharedApplication.delegate;
     if (appDel && [appDel respondsToSelector:@selector(window)]) {
         UIWindow *dw = [appDel window];
-        if (dw && ![self isOwnWindow:dw] && !dw.hidden && dw.rootViewController) return dw;
+        if (dw && ![self isOwnWindow:dw] && !sdvIsSystemOverlayWindow(dw) && !dw.hidden && dw.rootViewController) return dw;
     }
     return nil;
 }
@@ -3907,12 +3960,15 @@ static inline BOOL sdvIsJitGuideMode(void) {
     [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
         gw.alpha = 0.0;
     } completion:^(BOOL finished) {
+        (void)finished;
         gw.hidden = YES;
         gw.rootViewController = nil;
-        UIWindow *game = [self gameWindow];
-        if (game) {
-            [game makeKeyAndVisible];
-            if (game.rootViewController) sdvApplyAutoHideHomeIndicator(game.rootViewController);
+        if (![self isGardenOpen]) {
+            UIWindow *game = [self gameWindow];
+            if (game) {
+                [game makeKeyAndVisible];
+                if (game.rootViewController) sdvApplyAutoHideHomeIndicator(game.rootViewController);
+            }
         }
     }];
 }
@@ -4603,28 +4659,48 @@ extern int stb_vorbis_decode_filename(const char *filename, int *channels, int *
 extern int stb_vorbis_decode_memory(const unsigned char *mem, int len, int *channels, int *sample_rate, short **output);
 
 static void *sdvNormalizeDecodedOggPcm(short *pcm, int frames, int ch, int sr, int *outRate, int *outChannels, int *outByteLen) {
-    if (frames <= 0 || !pcm || ch < 1 || sr < 8000) {
+    if (frames <= 0 || !pcm || ch < 1 || sr < 1000) {
         if (pcm) free(pcm);
         return NULL;
     }
 
-    // Clamp >2 channels to stereo
+    // Downmix >2 channels to stereo using Xiph Vorbis I channel ordering (3ch: FL,C,FR; 5/5.1/7.1: FL,C,FR,RL,RR,...)
     if (ch > 2) {
         short *stereo = (short *)malloc((size_t)frames * 2 * sizeof(short));
         if (!stereo) { free(pcm); return NULL; }
         for (int i = 0; i < frames; i++) {
-            stereo[i * 2]     = pcm[(size_t)i * (size_t)ch];
-            stereo[i * 2 + 1] = pcm[(size_t)i * (size_t)ch + 1];
+            const short *f = pcm + (size_t)i * (size_t)ch;
+            int32_t l = 0, r = 0;
+            if (ch == 3) {
+                int32_t c = (int32_t)f[1] * 707 / 1000;
+                l = (int32_t)f[0] + c;
+                r = (int32_t)f[2] + c;
+            } else if (ch == 4) {
+                l = ((int32_t)f[0] + (int32_t)f[2] * 707 / 1000);
+                r = ((int32_t)f[1] + (int32_t)f[3] * 707 / 1000);
+            } else {
+                // 5.0 / 5.1 / 6.1 / 7.1 Vorbis: [0]=FL, [1]=C, [2]=FR, [3]=RL, [4]=RR
+                int32_t c = (int32_t)f[1] * 707 / 1000;
+                l = (int32_t)f[0] + c + (int32_t)f[3] * 500 / 1000;
+                r = (int32_t)f[2] + c + (int32_t)f[4] * 500 / 1000;
+            }
+            if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+            if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+            stereo[i * 2]     = (short)l;
+            stereo[i * 2 + 1] = (short)r;
         }
         free(pcm);
         pcm = stereo;
         ch = 2;
     }
 
-    // iOS Jetsam RAM guard: long BGM tracks (>15s) downsample to 22kHz Mono (~2.5 MB/min vs ~10.5 MB/min stereo 44kHz)
+    // iOS Jetsam RAM guard: long BGM tracks (>15s) downsample to ~22kHz Mono (~2.5 MB/min vs ~10.5 MB/min stereo 44kHz)
     double durSec = (double)frames / (double)sr;
     if (durSec > 15.0 && (ch == 2 || sr > 24000)) {
         int decimate = (sr > 24000) ? 2 : 1;
+        while (sr / decimate > 48000 && frames / (decimate * 2) >= 2) {
+            decimate *= 2;
+        }
         int newFrames = frames / decimate;
         if (newFrames > 0) {
             short *compact = (short *)malloc((size_t)newFrames * sizeof(short));
@@ -4653,6 +4729,59 @@ static void *sdvNormalizeDecodedOggPcm(short *pcm, int frames, int ch, int sr, i
         }
     }
 
+    // Enforce MonoGame SoundEffect's strict [8000, 48000] Hz sample-rate contract on ALL clips
+    // (fixes 96 kHz short SFX <= 15s and 192 kHz Hi-Res mod BGM crashing SoundEffect..ctor!).
+    while (sr > 48000 && frames >= 2) {
+        int newFrames = frames / 2;
+        short *down = (short *)malloc((size_t)newFrames * (size_t)ch * sizeof(short));
+        if (!down) break;
+        if (ch == 2) {
+            for (int i = 0; i < newFrames; i++) {
+                size_t s0 = (size_t)(i * 2) * 2;
+                size_t s1 = s0 + 2;
+                down[i * 2]     = (short)(((int32_t)pcm[s0]     + (int32_t)pcm[s1])     / 2);
+                down[i * 2 + 1] = (short)(((int32_t)pcm[s0 + 1] + (int32_t)pcm[s1 + 1]) / 2);
+            }
+        } else {
+            for (int i = 0; i < newFrames; i++) {
+                size_t s0 = (size_t)(i * 2);
+                down[i] = (short)(((int32_t)pcm[s0] + (int32_t)pcm[s0 + 1]) / 2);
+            }
+        }
+        free(pcm);
+        pcm = down;
+        frames = newFrames;
+        sr /= 2;
+    }
+    while (sr < 8000 && frames > 0 && frames <= 1048576) {
+        int newFrames = frames * 2;
+        short *up = (short *)malloc((size_t)newFrames * (size_t)ch * sizeof(short));
+        if (!up) break;
+        if (ch == 2) {
+            for (int i = 0; i < frames; i++) {
+                short l = pcm[(size_t)i * 2];
+                short r = pcm[(size_t)i * 2 + 1];
+                size_t d = (size_t)i * 4;
+                up[d] = l; up[d + 1] = r;
+                up[d + 2] = l; up[d + 3] = r;
+            }
+        } else {
+            for (int i = 0; i < frames; i++) {
+                short s = pcm[i];
+                up[(size_t)i * 2] = s;
+                up[(size_t)i * 2 + 1] = s;
+            }
+        }
+        free(pcm);
+        pcm = up;
+        frames = newFrames;
+        sr *= 2;
+    }
+    if (sr < 8000 || sr > 48000) {
+        free(pcm);
+        return NULL;
+    }
+
     // Hard 24 MB cap aligned to frame boundary (ch * 2 bytes)
     const size_t maxBytes = 24u * 1024u * 1024u;
     size_t frameBytes = (size_t)ch * sizeof(short);
@@ -4670,6 +4799,63 @@ static void *sdvNormalizeDecodedOggPcm(short *pcm, int frames, int ch, int sr, i
     return pcm;
 }
 
+// Normalizes Windows backslashes and resolves APFS case-sensitive path mismatches for modded .ogg files
+static NSString *sdvResolveOggPath(const char *rawPath) {
+    if (!rawPath || !rawPath[0]) return nil;
+    @autoreleasepool {
+        NSString *p = [NSString stringWithUTF8String:rawPath];
+        if (!p.length) return nil;
+        if ([p rangeOfString:@"\\"].location != NSNotFound) {
+            p = [p stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+        }
+        NSFileManager *fman = NSFileManager.defaultManager;
+        BOOL isDir = NO;
+        if ([fman fileExistsAtPath:p isDirectory:&isDir] && !isDir) {
+            return p;
+        }
+        if (![p isAbsolutePath]) {
+            NSString *cwd = fman.currentDirectoryPath;
+            if (cwd.length) p = [cwd stringByAppendingPathComponent:p];
+        }
+        // Walk up to the deepest existing ancestor, then match remaining segments case-insensitively
+        NSMutableArray<NSString *> *tail = [NSMutableArray array];
+        NSString *cur = p;
+        while (cur.length > 0 && ![cur isEqualToString:@"/"]) {
+            BOOL d = NO;
+            if ([fman fileExistsAtPath:cur isDirectory:&d] && d) break;
+            NSString *leaf = cur.lastPathComponent;
+            NSString *parent = cur.stringByDeletingLastPathComponent;
+            if (!leaf.length || [parent isEqualToString:cur]) break;
+            [tail insertObject:leaf atIndex:0];
+            cur = parent;
+        }
+        if (!cur.length) cur = @".";
+        if (tail.count == 0) return nil;
+        for (NSString *seg in tail) {
+            NSString *exact = [cur stringByAppendingPathComponent:seg];
+            if ([fman fileExistsAtPath:exact]) {
+                cur = exact;
+                continue;
+            }
+            NSArray<NSString *> *entries = [fman contentsOfDirectoryAtPath:cur error:nil];
+            NSString *matched = nil;
+            for (NSString *e in entries) {
+                if ([e caseInsensitiveCompare:seg] == NSOrderedSame) {
+                    matched = e;
+                    break;
+                }
+            }
+            if (!matched) return nil;
+            cur = [cur stringByAppendingPathComponent:matched];
+        }
+        isDir = NO;
+        if ([fman fileExistsAtPath:cur isDirectory:&isDir] && !isDir) {
+            return cur;
+        }
+        return nil;
+    }
+}
+
 __attribute__((visibility("default")))
 void *sdv_decode_ogg_file(const char *path, int *outRate, int *outChannels, int *outByteLen) {
     if (!path || !path[0] || !outRate || !outChannels || !outByteLen) return NULL;
@@ -4680,6 +4866,16 @@ void *sdv_decode_ogg_file(const char *path, int *outRate, int *outChannels, int 
     int ch = 0, sr = 0;
     short *pcm = NULL;
     int frames = stb_vorbis_decode_filename(path, &ch, &sr, &pcm);
+    if (frames <= 0 || !pcm) {
+        if (pcm) { free(pcm); pcm = NULL; }
+        @autoreleasepool {
+            NSString *resolved = sdvResolveOggPath(path);
+            if (resolved.length) {
+                ch = 0; sr = 0;
+                frames = stb_vorbis_decode_filename(resolved.fileSystemRepresentation, &ch, &sr, &pcm);
+            }
+        }
+    }
     return sdvNormalizeDecodedOggPcm(pcm, frames, ch, sr, outRate, outChannels, outByteLen);
 }
 
@@ -4699,6 +4895,31 @@ void *sdv_decode_ogg_memory(const uint8_t *data, int dataLen, int *outRate, int 
 __attribute__((visibility("default")))
 void sdv_free_ogg_pcm(void *ptr) {
     if (ptr) free(ptr);
+}
+
+typedef struct stb_vorbis stb_vorbis;
+extern stb_vorbis *stb_vorbis_open_filename(const char *filename, int *error, const void *alloc);
+extern float stb_vorbis_stream_length_in_seconds(stb_vorbis *f);
+extern void stb_vorbis_close(stb_vorbis *f);
+
+__attribute__((visibility("default")))
+double sdv_probe_ogg_duration_sec(const char *path) {
+    if (!path || !path[0]) return 0.0;
+    int err = 0;
+    stb_vorbis *v = stb_vorbis_open_filename(path, &err, NULL);
+    if (!v) {
+        @autoreleasepool {
+            NSString *resolved = sdvResolveOggPath(path);
+            if (resolved.length) {
+                err = 0;
+                v = stb_vorbis_open_filename(resolved.fileSystemRepresentation, &err, NULL);
+            }
+        }
+    }
+    if (!v) return 0.0;
+    float sec = stb_vorbis_stream_length_in_seconds(v);
+    stb_vorbis_close(v);
+    return (sec > 0.0f && sec < 86400.0f) ? (double)sec : 0.0;
 }
 
 __attribute__((visibility("default")))

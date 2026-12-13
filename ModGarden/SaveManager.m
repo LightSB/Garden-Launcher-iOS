@@ -85,7 +85,7 @@ static BOOL sdvLooksLikeMainSaveXml(NSString *path) {
     NSString *name = path.lastPathComponent;
     NSString *lo = name.lowercaseString;
     if ([lo hasPrefix:@"."] || [lo isEqualToString:@"savegameinfo"] ||
-        [lo hasSuffix:@"_old"] || [lo hasPrefix:@"emergency_save"] ||
+        [lo hasSuffix:@"_old"] || [lo hasSuffix:@"_svbak"] || [lo hasPrefix:@"emergency_save"] ||
         [lo hasSuffix:@".json"] || [lo hasSuffix:@".png"] || [lo hasSuffix:@".jpg"] ||
         [lo hasSuffix:@".txt"] || [lo hasSuffix:@".bak"] || [lo hasSuffix:@".zip"]) {
         return NO;
@@ -154,6 +154,10 @@ static NSString *sdvSanitizeSaveFolderName(NSString *rawName, NSString *uniqueId
         }
     }
     NSString *trimmed = [cleanName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    while ([trimmed hasPrefix:@"."]) {
+        trimmed = [trimmed substringFromIndex:1];
+    }
+    trimmed = [trimmed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!trimmed.length) trimmed = @"Farm";
     // Ensure _<digits> suffix exists (Stardew 1.6 convention)
     NSRange us = [trimmed rangeOfString:@"_" options:NSBackwardsSearch];
@@ -360,6 +364,13 @@ static NSString *sdvRepairSaveFolder(NSString *folderPath) {
             if (ciInfo) removeItem(ciInfo);
             [fixes addObject:ciInfo ? SDVL(@"fixed SaveGameInfo casing", @"sửa tên SaveGameInfo") : SDVL(@"synthesized SaveGameInfo", @"tự tạo SaveGameInfo")];
         }
+    } else {
+        NSData *rawInfo = readFile(infoPath);
+        NSData *cleanInfo = sdvStripUtf8Bom(rawInfo);
+        if (cleanInfo.length && cleanInfo.length != rawInfo.length) {
+            writeFile(cleanInfo, infoPath);
+            [fixes addObject:SDVL(@"stripped SaveGameInfo BOM", @"xóa BOM của SaveGameInfo")];
+        }
     }
     return fixes.count ? [fixes componentsJoinedByString:@" · "] : SDVL(@"Save is already healthy", @"Save đã đạt chuẩn");
 }
@@ -372,8 +383,7 @@ static void sdvDeleteSaveFolder(NSString *folderPath, NSString *docsPath) {
     if (docsPath.length && folderName.length) {
         NSString *qs = sdvQuickSaveJsonPath(docsPath, folderName);
         if (qs.length && [fm() fileExistsAtPath:qs]) sdvRemoveItemQuiet(qs);
-        NSString *slotsDir = join(docsPath, [NSString stringWithFormat:@"Mods/SDVMobileControls/SaveSlots/%@", folderName]);
-        if ([fm() fileExistsAtPath:slotsDir]) sdvRemoveItemQuiet(slotsDir);
+
         NSMutableString *sanitized = [NSMutableString stringWithCapacity:folderName.length];
         NSCharacterSet *alnum = NSCharacterSet.alphanumericCharacterSet;
         for (NSUInteger i = 0; i < folderName.length; i++) {
@@ -381,9 +391,19 @@ static void sdvDeleteSaveFolder(NSString *folderPath, NSString *docsPath) {
             if ([alnum characterIsMember:c] || c == '_' || c == '-') [sanitized appendFormat:@"%C", c];
             else [sanitized appendString:@"_"];
         }
-        if (sanitized.length && ![sanitized isEqualToString:folderName]) {
-            NSString *altSlotsDir = join(docsPath, [NSString stringWithFormat:@"Mods/SDVMobileControls/SaveSlots/%@", sanitized]);
-            if ([fm() fileExistsAtPath:altSlotsDir]) sdvRemoveItemQuiet(altSlotsDir);
+
+        // Delete from both current (.garden/SaveSlots) and legacy (Mods/SDVMobileControls/SaveSlots) roots
+        NSArray<NSString *> *slotRoots = @[
+            join(sdvHiddenGardenDir(docsPath), @"SaveSlots"),
+            join(docsPath, @"Mods/SDVMobileControls/SaveSlots")
+        ];
+        for (NSString *root in slotRoots) {
+            NSString *slotsDir = join(root, folderName);
+            if ([fm() fileExistsAtPath:slotsDir]) sdvRemoveItemQuiet(slotsDir);
+            if (sanitized.length && ![sanitized isEqualToString:folderName]) {
+                NSString *altSlotsDir = join(root, sanitized);
+                if ([fm() fileExistsAtPath:altSlotsDir]) sdvRemoveItemQuiet(altSlotsDir);
+            }
         }
     }
 }
@@ -495,7 +515,18 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
         df.dateFormat = @"yyyyMMdd_HHmmss";
         NSString *ts = [df stringFromDate:NSDate.date];
 
-        for (NSString *mainPath in mainFiles) {
+        // Prefer shallower (non-backup) paths first and deduplicate by canonical save name
+        NSArray<NSString *> *sortedMainFiles = [mainFiles sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            BOOL aBk = [[a lowercaseString] containsString:@"backup"];
+            BOOL bBk = [[b lowercaseString] containsString:@"backup"];
+            if (aBk != bBk) return aBk ? NSOrderedDescending : NSOrderedAscending;
+            NSUInteger da = a.pathComponents.count, db = b.pathComponents.count;
+            if (da != db) return da < db ? NSOrderedAscending : NSOrderedDescending;
+            return [a compare:b];
+        }];
+        NSMutableSet<NSString *> *seenCanonicals = [NSMutableSet set];
+
+        for (NSString *mainPath in sortedMainFiles) {
             NSString *srcDir = mainPath.stringByDeletingLastPathComponent;
             NSData *rawMain = readFile(mainPath);
             NSData *cleanMain = sdvStripUtf8Bom(rawMain);
@@ -522,13 +553,19 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
                     ? parentDirName : farmerName;
             }
             NSString *canonical = sdvSanitizeSaveFolderName(baseCand, uniqueId);
+            NSString *canonLow = canonical.lowercaseString;
+            if ([seenCanonicals containsObject:canonLow]) continue;
+            [seenCanonicals addObject:canonLow];
 
             // Locate sibling SaveGameInfo (case-insensitive)
             NSString *foundInfoPath = nil;
-            for (NSString *sib in ([fm() contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])) {
-                if ([sib caseInsensitiveCompare:@"SaveGameInfo"] == NSOrderedSame) {
-                    NSString *cand = join(srcDir, sib);
-                    if (sdvLooksLikeSaveGameInfoXml(cand)) { foundInfoPath = cand; break; }
+            BOOL isLooseDir = [parentDirName isEqualToString:@"_loose"];
+            if (!isLooseDir) {
+                for (NSString *sib in ([fm() contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])) {
+                    if ([sib caseInsensitiveCompare:@"SaveGameInfo"] == NSOrderedSame) {
+                        NSString *cand = join(srcDir, sib);
+                        if (sdvLooksLikeSaveGameInfoXml(cand)) { foundInfoPath = cand; break; }
+                    }
                 }
             }
 
@@ -540,12 +577,16 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
                 if (cleanInfo.length) synthInfoCount++;
             }
 
-            // Backup existing save if collision (saved into visible Documents/Saves_Backup/)
+            // Backup existing save if collision (saved into visible Documents/Saves_Backup/ with unique suffix, NEVER deleting prior backups!)
             NSString *dstDir = join(savesDir, canonical);
             if ([fm() fileExistsAtPath:dstDir]) {
                 mkdirs(backupRoot);
-                NSString *bkDir = join(backupRoot, [NSString stringWithFormat:@"%@_%@", canonical, ts]);
-                removeItem(bkDir);
+                NSString *bkBase = join(backupRoot, [NSString stringWithFormat:@"%@_%@", canonical, ts]);
+                NSString *bkDir = bkBase;
+                NSUInteger bkSeq = 1;
+                while ([fm() fileExistsAtPath:bkDir]) {
+                    bkDir = [NSString stringWithFormat:@"%@_%lu", bkBase, (unsigned long)bkSeq++];
+                }
                 NSError *me = nil;
                 if (![fm() moveItemAtPath:dstDir toPath:bkDir error:&me]) {
                     // NEVER delete user's existing save if backup failed!
@@ -563,34 +604,37 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
             }
 
             // Restore companion QuickSave JSON + any mod-specific companion files & subdirectories inside the save folder!
-            NSString *mainFileLow = mainPath.lastPathComponent.lowercaseString;
-            for (NSString *sib in ([fm() contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])) {
-                if ([sib hasPrefix:@"."]) continue;
-                NSString *lo = sib.lowercaseString;
-                NSString *sibPath = join(srcDir, sib);
-                if (dir(sibPath)) {
-                    NSString *dstSub = join(dstDir, sib);
-                    removeItem(dstSub);
-                    [fm() copyItemAtPath:sibPath toPath:dstSub error:nil];
-                    continue;
-                }
-                if ([lo containsString:@"quicksave"] && [lo hasSuffix:@".json"]) {
-                    NSData *qd = [NSData dataWithContentsOfFile:sibPath];
-                    if (qd.length > 2) {
-                        NSString *dstQs = sdvQuickSaveJsonPath(docsPath, canonical);
-                        mkdirs(dstQs.stringByDeletingLastPathComponent);
-                        writeFile(qd, dstQs);
-                        quickRestoredCount++;
+            if (!isLooseDir) {
+                NSString *mainFileLow = mainPath.lastPathComponent.lowercaseString;
+                for (NSString *sib in ([fm() contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])) {
+                    if ([sib hasPrefix:@"."]) continue;
+                    NSString *lo = sib.lowercaseString;
+                    NSString *sibPath = join(srcDir, sib);
+                    if (dir(sibPath)) {
+                        NSString *dstSub = join(dstDir, sib);
+                        removeItem(dstSub);
+                        [fm() copyItemAtPath:sibPath toPath:dstSub error:nil];
+                        continue;
                     }
-                    continue;
-                }
-                if ([lo isEqualToString:mainFileLow] || [lo isEqualToString:canonical.lowercaseString] ||
-                    [lo isEqualToString:@"savegameinfo"] || [lo hasSuffix:@"_old"] || [lo hasSuffix:@"_svbak"]) {
-                    continue;
-                }
-                NSData *extraData = [NSData dataWithContentsOfFile:sibPath];
-                if (extraData.length > 0 && extraData.length <= 32 * 1024 * 1024) {
-                    writeFile(extraData, join(dstDir, sib));
+                    if ([lo containsString:@"quicksave"] && [lo hasSuffix:@".json"]) {
+                        NSData *qd = [NSData dataWithContentsOfFile:sibPath];
+                        if (qd.length > 2) {
+                            NSString *dstQs = sdvQuickSaveJsonPath(docsPath, canonical);
+                            mkdirs(dstQs.stringByDeletingLastPathComponent);
+                            writeFile(qd, dstQs);
+                            quickRestoredCount++;
+                        }
+                        continue;
+                    }
+                    if ([lo isEqualToString:mainFileLow] || [lo isEqualToString:canonical.lowercaseString] ||
+                        [lo isEqualToString:@"savegameinfo"] || [lo hasSuffix:@"_old"] || [lo hasSuffix:@"_svbak"] ||
+                        sdvLooksLikeMainSaveXml(sibPath)) {
+                        continue;
+                    }
+                    NSData *extraData = [NSData dataWithContentsOfFile:sibPath];
+                    if (extraData.length > 0 && extraData.length <= 32 * 1024 * 1024) {
+                        writeFile(extraData, join(dstDir, sib));
+                    }
                 }
             }
 
@@ -625,9 +669,11 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
         };
     } @finally {
         removeItem(tmpRoot);
+        NSString *appTmp = NSTemporaryDirectory().stringByStandardizingPath;
+        NSString *appInbox = [docsPath.stringByStandardizingPath stringByAppendingPathComponent:@"Inbox"];
         for (NSURL *u in urls) {
-            NSString *up = u.path ?: @"";
-            if ([up containsString:@"/Inbox/"] || [up containsString:@"-Inbox/"]) {
+            NSString *up = u.path.stringByStandardizingPath ?: @"";
+            if ((appTmp.length && [up hasPrefix:appTmp]) || (appInbox.length && [up hasPrefix:appInbox])) {
                 sdvRemoveItemQuiet(up);
             }
         }
@@ -666,9 +712,14 @@ static NSArray<NSDictionary *> *sdvListQuickSavesAndSlots(NSString *docsPath) {
         }
     }
 
-    // 2. SDVMobileControls 20-Slot SaveSlots: Mods/SDVMobileControls/SaveSlots/<SaveFolder>/<SlotDir>
-    NSString *slotsRoot = join(docsPath, @"Mods/SDVMobileControls/SaveSlots");
-    if (dir(slotsRoot)) {
+    // 2. SDVMobileControls 20-Slot SaveSlots: .garden/SaveSlots (primary) + legacy Mods/SDVMobileControls/SaveSlots
+    NSArray<NSString *> *slotRoots = @[
+        join(sdvHiddenGardenDir(docsPath), @"SaveSlots"),
+        join(docsPath, @"Mods/SDVMobileControls/SaveSlots")
+    ];
+    NSMutableSet<NSString *> *seenSlotKeys = [NSMutableSet set];
+    for (NSString *slotsRoot in slotRoots) {
+        if (!dir(slotsRoot)) continue;
         for (NSString *saveFolder in ([[fm() contentsOfDirectoryAtPath:slotsRoot error:nil] sortedArrayUsingSelector:@selector(compare:)] ?: @[])) {
             if ([saveFolder hasPrefix:@"."]) continue;
             NSString *charRoot = join(slotsRoot, saveFolder);
@@ -676,6 +727,8 @@ static NSArray<NSDictionary *> *sdvListQuickSavesAndSlots(NSString *docsPath) {
             NSString *charName = [saveFolder componentsSeparatedByString:@"_"].firstObject ?: saveFolder;
             for (NSString *slotSub in ([[fm() contentsOfDirectoryAtPath:charRoot error:nil] sortedArrayUsingSelector:@selector(compare:)] ?: @[])) {
                 if ([slotSub hasPrefix:@"."]) continue;
+                NSString *dedupKey = [NSString stringWithFormat:@"%@/%@", saveFolder.lowercaseString, slotSub.lowercaseString];
+                if ([seenSlotKeys containsObject:dedupKey]) continue;
                 NSString *slotPath = join(charRoot, slotSub);
                 BOOL isD = NO;
                 if (![fm() fileExistsAtPath:slotPath isDirectory:&isD]) continue;
@@ -694,6 +747,7 @@ static NSArray<NSDictionary *> *sdvListQuickSavesAndSlots(NSString *docsPath) {
                     dt = fa[NSFileModificationDate];
                 }
                 if (sz < 4) continue;
+                [seenSlotKeys addObject:dedupKey];
                 [out addObject:@{
                     @"kind": @"slot",
                     @"title": [NSString stringWithFormat:@"%@ · %@", charName, slotSub],
@@ -773,10 +827,14 @@ static NSURL *sdvExportSaveToZip(NSString *saveFolderPath, NSString *docsPath, N
         if (exportMode == 2) {
             // Vanilla Mobile compatibility: also include clean _old mirrors expected by some mobile loaders
             NSString *mainOld = [NSString stringWithFormat:@"%@/%@_old", folderName, folderName];
-            mz_zip_writer_add_mem(&z, mainOld.UTF8String, cleanMain.bytes, cleanMain.length, MZ_DEFAULT_COMPRESSION);
+            if (!mz_zip_writer_add_mem(&z, mainOld.UTF8String, cleanMain.bytes, cleanMain.length, MZ_DEFAULT_COMPRESSION)) {
+                fail(SDVL(@"Failed to compress _old backup entry (check free storage).", @"Lỗi nén tệp _old (kiểm tra bộ nhớ trống)."));
+            }
             if (cleanInfo.length) {
                 NSString *infoOld = [NSString stringWithFormat:@"%@/SaveGameInfo_old", folderName];
-                mz_zip_writer_add_mem(&z, infoOld.UTF8String, cleanInfo.bytes, cleanInfo.length, MZ_DEFAULT_COMPRESSION);
+                if (!mz_zip_writer_add_mem(&z, infoOld.UTF8String, cleanInfo.bytes, cleanInfo.length, MZ_DEFAULT_COMPRESSION)) {
+                    fail(SDVL(@"Failed to compress SaveGameInfo_old (check free storage).", @"Lỗi nén SaveGameInfo_old (kiểm tra bộ nhớ trống)."));
+                }
             }
         } else if (exportMode == 1) {
             // Full Garden iOS backup: pack the REAL QuickSave JSON from Mods/SDViOSTouchControls/data/<folder>_quicksave.json!
@@ -786,7 +844,9 @@ static NSURL *sdvExportSaveToZip(NSString *saveFolderPath, NSString *docsPath, N
                 NSData *qd = [NSData dataWithContentsOfFile:liveQs];
                 if (qd.length > 2) {
                     NSString *entry = [NSString stringWithFormat:@"%@/%@_quicksave.json", folderName, folderName];
-                    mz_zip_writer_add_mem(&z, entry.UTF8String, qd.bytes, qd.length, MZ_DEFAULT_COMPRESSION);
+                    if (!mz_zip_writer_add_mem(&z, entry.UTF8String, qd.bytes, qd.length, MZ_DEFAULT_COMPRESSION)) {
+                        fail(SDVL(@"Failed to compress QuickSave backup (check free storage).", @"Lỗi nén bản sao QuickSave (kiểm tra bộ nhớ trống)."));
+                    }
                     packedQs = YES;
                 }
             }
@@ -797,7 +857,9 @@ static NSURL *sdvExportSaveToZip(NSString *saveFolderPath, NSString *docsPath, N
                         NSData *qd = [NSData dataWithContentsOfFile:join(saveFolderPath, sub)];
                         if (qd.length > 2) {
                             NSString *entry = [NSString stringWithFormat:@"%@/%@", folderName, sub];
-                            mz_zip_writer_add_mem(&z, entry.UTF8String, qd.bytes, qd.length, MZ_DEFAULT_COMPRESSION);
+                            if (!mz_zip_writer_add_mem(&z, entry.UTF8String, qd.bytes, qd.length, MZ_DEFAULT_COMPRESSION)) {
+                                fail(SDVL(@"Failed to compress QuickSave backup (check free storage).", @"Lỗi nén bản sao QuickSave (kiểm tra bộ nhớ trống)."));
+                            }
                             break;
                         }
                     }
@@ -824,7 +886,9 @@ static NSURL *sdvExportSaveToZip(NSString *saveFolderPath, NSString *docsPath, N
                 NSData *extraD = [NSData dataWithContentsOfFile:subFull];
                 if (extraD.length > 0 && extraD.length <= 32 * 1024 * 1024) {
                     NSString *entry = [NSString stringWithFormat:@"%@/%@", folderName, rel];
-                    mz_zip_writer_add_mem(&z, entry.UTF8String, extraD.bytes, extraD.length, MZ_DEFAULT_COMPRESSION);
+                    if (!mz_zip_writer_add_mem(&z, entry.UTF8String, extraD.bytes, extraD.length, MZ_DEFAULT_COMPRESSION)) {
+                        fail(SDVL(@"Failed to compress save companion file (check free storage).", @"Lỗi nén tệp đính kèm của Save (kiểm tra bộ nhớ trống)."));
+                    }
                 }
             }
         }

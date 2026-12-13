@@ -115,6 +115,10 @@ namespace SDVMobileControls
         private static string _portraitSyncReason;
         private static int _openAlWatchdogTicks;
         private static bool _openAlWatchdogResolved;
+        private static int _lastAudioResumeSeq = -1;
+        private static GardenGetIntDelegate _fnAudioResumeSeq;
+        private static GardenGetIntDelegate _fnIsAudioInterrupted;
+        private static int _lastExtControlInputTick = -1;
         private static PropertyInfo _oalInstProp;
         private static FieldInfo _oalCtxField;
         private static Delegate _alcGetCurDel;
@@ -162,6 +166,12 @@ namespace SDVMobileControls
                 IntPtr pRes = BootDarwinDlsym(rtldDefault, "sdv_garden_resume_seq");
                 if (pRes != IntPtr.Zero)
                     _fnGardenResumeSeq = Marshal.GetDelegateForFunctionPointer<GardenGetIntDelegate>(pRes);
+                IntPtr pAud = BootDarwinDlsym(rtldDefault, "sdv_get_audio_resume_seq");
+                if (pAud != IntPtr.Zero)
+                    _fnAudioResumeSeq = Marshal.GetDelegateForFunctionPointer<GardenGetIntDelegate>(pAud);
+                IntPtr pAudInt = BootDarwinDlsym(rtldDefault, "sdv_is_audio_interrupted");
+                if (pAudInt != IntPtr.Zero)
+                    _fnIsAudioInterrupted = Marshal.GetDelegateForFunctionPointer<GardenGetIntDelegate>(pAudInt);
                 IntPtr pFrm = BootDarwinDlsym(rtldDefault, "sdv_report_game_rendered_frame");
                 if (pFrm != IntPtr.Zero)
                     _fnReportRenderedFrame = Marshal.GetDelegateForFunctionPointer<GardenVoidDelegate>(pFrm);
@@ -577,7 +587,7 @@ namespace SDVMobileControls
                 int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
                 int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
                 string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
-                _monitor?.Log($"[GardenHarmony v3.0.8] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+                _monitor?.Log($"[GardenHarmony v3.0.9] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
             }
             catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
@@ -1329,11 +1339,22 @@ namespace SDVMobileControls
 
         private static void PollOpenAlAudioResumeWatchdog()
         {
-            if (!_bootGameLaunched || ++_openAlWatchdogTicks < 90)
+            if (!_bootGameLaunched || ++_openAlWatchdogTicks < 15)
                 return;
             _openAlWatchdogTicks = 0;
             try
             {
+                if (!_gardenNativeResolved)
+                    EnsureGardenNativeBridgeResolved();
+
+                // C5 fix: NEVER fight an active iOS AVAudioSession interruption (Siri / call / alarm);
+                // wait until iOS delivers InterruptionEnded and clears sdv_is_audio_interrupted()!
+                if (_fnIsAudioInterrupted != null && _fnIsAudioInterrupted() != 0)
+                    return;
+
+                int curAudioSeq = _fnAudioResumeSeq != null ? _fnAudioResumeSeq() : -1;
+                bool seqAdvanced = (curAudioSeq > 0 && curAudioSeq != _lastAudioResumeSeq);
+
                 if (!_openAlWatchdogResolved)
                 {
                     _openAlWatchdogResolved = true;
@@ -1358,13 +1379,23 @@ namespace SDVMobileControls
                     return;
 
                 IntPtr curCtx = (IntPtr)(_alcGetCurDel.DynamicInvoke() ?? IntPtr.Zero);
-                if (curCtx == IntPtr.Zero)
+                if (curCtx == IntPtr.Zero || seqAdvanced)
                 {
+                    if (curAudioSeq > 0)
+                        _lastAudioResumeSeq = curAudioSeq;
                     _alcMakeCurDel.DynamicInvoke(ctx);
                     _alcProcDel?.DynamicInvoke(ctx);
                     if (SoundEffect.MasterVolume < 0.01f)
                         SoundEffect.MasterVolume = 1.0f;
-                    _monitor?.Log("[AudioAutoHeal] Restored suspended OpenAL context after iOS phone/Siri/alarm interruption!", LogLevel.Info);
+                    _monitor?.Log(
+                        curCtx == IntPtr.Zero
+                            ? "[AudioAutoHeal] Restored suspended OpenAL context after iOS interruption!"
+                            : $"[AudioAutoHeal] Re-processed OpenAL context after iOS audio route/resume event (seq={curAudioSeq}).",
+                        LogLevel.Info);
+                }
+                else if (_lastAudioResumeSeq < 0 && curAudioSeq >= 0)
+                {
+                    _lastAudioResumeSeq = curAudioSeq;
                 }
             }
             catch { }
@@ -1427,7 +1458,7 @@ namespace SDVMobileControls
                             {
                                 delProc?.DynamicInvoke(ctx);
                             }
-                            var delAlcErr = alcType.GetField("GetError", any)?.GetValue(null) as Delegate;
+                            var delAlcErr = (alcType.GetField("GetErrorForDevice", any) ?? alcType.GetField("GetError", any))?.GetValue(null) as Delegate;
                             if (delAlcErr != null && dev != IntPtr.Zero)
                                 sb.Append($"alcErr={delAlcErr.DynamicInvoke(dev)} ");
                         }
@@ -1788,10 +1819,21 @@ namespace SDVMobileControls
                     }
                 }
 
-                // Advance clock to saved TimeOfDay while preserving all world machine timers (prevents 2x Keg/Cask/Jar processing!)
+                // H20 fix: Advance clock to saved TimeOfDay while freezing all active world machine timers (objects, IndoorPots, furniture)
+                // to int.MaxValue/2 BEFORE SafelySetTime so performTenMinuteClockUpdate() NEVER finishes machines or triggers Hoppers!
                 if (timeOfDay >= 600 && timeOfDay <= 2600)
                 {
                     var machineSnap = new List<(StardewValley.Object obj, int mins, bool ready)>(256);
+                    var seenObjs = new HashSet<StardewValley.Object>();
+                    void SnapAndFreeze(StardewValley.Object o)
+                    {
+                        if (o == null || !seenObjs.Add(o)) return;
+                        int mins = o.minutesUntilReady.Value;
+                        bool ready = o.readyForHarvest.Value;
+                        machineSnap.Add((o, mins, ready));
+                        if (mins > 0)
+                            o.minutesUntilReady.Value = int.MaxValue / 2;
+                    }
                     try
                     {
                         Utility.ForEachLocation(loc =>
@@ -1801,26 +1843,42 @@ namespace SDVMobileControls
                                 foreach (var kv in loc.objects.Pairs)
                                 {
                                     var o = kv.Value;
-                                    if (o != null)
-                                        machineSnap.Add((o, o.minutesUntilReady.Value, o.readyForHarvest.Value));
+                                    if (o == null) continue;
+                                    SnapAndFreeze(o);
                                     if (o is StardewValley.Objects.IndoorPot pot && pot.heldObject.Value != null)
-                                        machineSnap.Add((pot.heldObject.Value, pot.heldObject.Value.minutesUntilReady.Value, pot.heldObject.Value.readyForHarvest.Value));
+                                        SnapAndFreeze(pot.heldObject.Value);
+                                }
+                            }
+                            if (loc?.furniture != null)
+                            {
+                                for (int fi = 0; fi < loc.furniture.Count; fi++)
+                                {
+                                    var fur = loc.furniture[fi];
+                                    if (fur == null) continue;
+                                    SnapAndFreeze(fur);
+                                    if (fur.heldObject.Value != null)
+                                        SnapAndFreeze(fur.heldObject.Value);
                                 }
                             }
                             return true;
-                        });
+                        }, includeInteriors: true, includeGenerated: true);
                     }
                     catch { }
 
-                    qsmType.GetMethod("SafelySetTime", any)?.Invoke(qsm, new object[] { timeOfDay });
-
-                    for (int i = 0; i < machineSnap.Count; i++)
+                    try
                     {
-                        var (o, mins, ready) = machineSnap[i];
-                        if (o != null)
+                        qsmType.GetMethod("SafelySetTime", any)?.Invoke(qsm, new object[] { timeOfDay });
+                    }
+                    finally
+                    {
+                        for (int i = 0; i < machineSnap.Count; i++)
                         {
-                            o.minutesUntilReady.Value = mins;
-                            o.readyForHarvest.Value = ready;
+                            var (o, mins, ready) = machineSnap[i];
+                            if (o != null)
+                            {
+                                o.minutesUntilReady.Value = mins;
+                                o.readyForHarvest.Value = ready;
+                            }
                         }
                     }
                 }
@@ -2279,8 +2337,12 @@ namespace SDVMobileControls
             if (ext == null || !ext.IsExternalDeviceActive)
                 return true;
 
-            ext.ApplyStardewGamepadMode();
-            ext.SyncDirectZeroHarmonyInputStates();
+            if (_lastExtControlInputTick != Game1.ticks)
+            {
+                _lastExtControlInputTick = Game1.ticks;
+                ext.ApplyStardewGamepadMode();
+                ext.SyncDirectZeroHarmonyInputStates();
+            }
 
             if (ext.ShouldPushMouseStateNow)
                 mouseState = ext.CurrentMouseState;
@@ -2388,8 +2450,12 @@ namespace SDVMobileControls
 
         internal static void ApplyExternalControlInputStates(ExternalInputBridge ext, ref KeyboardState keyboardState, ref MouseState mouseState, ref GamePadState gamePadState)
         {
-            ext.ApplyStardewGamepadMode();
-            ext.SyncDirectZeroHarmonyInputStates();
+            if (_lastExtControlInputTick != Game1.ticks)
+            {
+                _lastExtControlInputTick = Game1.ticks;
+                ext.ApplyStardewGamepadMode();
+                ext.SyncDirectZeroHarmonyInputStates();
+            }
 
             if (ext.ShouldPushMouseStateNow)
                 mouseState = ext.CurrentMouseState;

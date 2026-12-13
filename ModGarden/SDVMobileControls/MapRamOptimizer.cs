@@ -115,8 +115,8 @@ namespace SDVMobileControls
                     {
                         if (ReferenceEquals(loc, Game1.currentLocation))
                         {
-                            // Ensure current location reloads map if CoreAssetPropagator skipped it
-                            try { loc.reloadMap(); } catch { }
+                            // Ensure current location reloads map and preserves map modifications / wallpapers / floors
+                            ReloadLocationMapSafe(loc);
                         }
                         else if (!string.IsNullOrEmpty(loc.NameOrUniqueName))
                         {
@@ -131,20 +131,33 @@ namespace SDVMobileControls
             return marked;
         }
 
+        private static void ReloadLocationMapSafe(GameLocation loc)
+        {
+            if (loc == null) return;
+            try
+            {
+                loc.reloadMap();
+                try { loc.MakeMapModifications(force: true); } catch { }
+                try { loc.updateLayout(); } catch { }
+                if (loc is StardewValley.Locations.DecoratableLocation dl)
+                {
+                    try { dl.ReadWallpaperAndFloorTileData(); } catch { }
+                    try { dl.setWallpapers(); } catch { }
+                    try { dl.setFloors(); } catch { }
+                }
+            }
+            catch { }
+        }
+
         public void OnWarped(GameLocation newLocation)
         {
             if (!Context.IsWorldReady || newLocation == null)
                 return;
-            // Bug #2 [CRITICAL]: Reload invalidated background map right as the player enters it!
+            // Bug #2 [CRITICAL] + H22f: Reload invalidated background map right as the player enters it and re-apply modifications/decor!
             if (!string.IsNullOrEmpty(newLocation.NameOrUniqueName) && _dirtyMapLocations.Remove(newLocation.NameOrUniqueName))
             {
-                try
-                {
-                    newLocation.reloadMap();
-                    newLocation.updateMap();
-                    _monitor?.Log($"[MapRamOptimizer] Reloaded invalidated dynamic map for '{newLocation.NameOrUniqueName}' on warp.", LogLevel.Trace);
-                }
-                catch { }
+                ReloadLocationMapSafe(newLocation);
+                _monitor?.Log($"[MapRamOptimizer] Reloaded invalidated dynamic map for '{newLocation.NameOrUniqueName}' on warp.", LogLevel.Trace);
             }
             RecordLocationTileSheets(newLocation);
             EnsureCriticalTexturesIntact(newLocation);

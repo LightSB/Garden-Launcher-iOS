@@ -188,7 +188,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         prepare_binary(fw/FRAMEWORK, sig_capacity=48*1024)
         (fw/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable=FRAMEWORK,
             CFBundleName=FRAMEWORK,CFBundleIdentifier="dev.stardewmobile.gardenkit",
-            CFBundlePackageType="FMWK",CFBundleVersion="30008",CFBundleShortVersionString="3.0.8",
+            CFBundlePackageType="FMWK",CFBundleVersion="30009",CFBundleShortVersionString="3.0.9",
             MinimumOSVersion=min_ios,CFBundleSupportedPlatforms=["iPhoneOS"])))
         # Remove stale debug get-task-allow archived-expanded-entitlements.xcent (can conflict with Enterprise/TXM signers on iOS 26/27)
         stale_xcent = app / "archived-expanded-entitlements.xcent"
@@ -237,6 +237,11 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                 si_dir.mkdir(parents=True, exist_ok=True)
                 (si_dir / "0Harmony.dll").write_bytes(harm_bytes)
                 (si_dir / "MonoMod.Common.dll").write_bytes(mm_bytes)
+            else:
+                bg_si = app / "BundledGame" / "smapi-internal"
+                if bg_si.is_dir():
+                    (bg_si / "0Harmony.dll").write_bytes(harm_bytes)
+                    (bg_si / "MonoMod.Common.dll").write_bytes(mm_bytes)
         if touch_dll:
             td = Path(touch_dll).read_bytes()
             tc_dir = app/"Mods"/"SDViOSTouchControls"
@@ -254,8 +259,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
         info.update(
             MinimumOSVersion=min_ios,
-            CFBundleShortVersionString="3.0.8",
-            CFBundleVersion="30008",
+            CFBundleShortVersionString="3.0.9",
+            CFBundleVersion="30009",
             UIFileSharingEnabled=True,
             LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
@@ -378,6 +383,9 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                     if launcher_only:
                         assert hashlib.sha256(result.read(APP+f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/0Harmony.dll")).digest()==hashlib.sha256(harm_bytes).digest()
                         assert hashlib.sha256(result.read(APP+f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest()==hashlib.sha256(mm_bytes).digest()
+                    elif (APP+"BundledGame/smapi-internal/0Harmony.dll") in result.NameToInfo:
+                        assert hashlib.sha256(result.read(APP+"BundledGame/smapi-internal/0Harmony.dll")).digest()==hashlib.sha256(harm_bytes).digest()
+                        assert hashlib.sha256(result.read(APP+"BundledGame/smapi-internal/MonoMod.Common.dll")).digest()==hashlib.sha256(mm_bytes).digest()
                 if touch_dll:
                     th = hashlib.sha256(Path(touch_dll).read_bytes()).digest()
                     assert hashlib.sha256(result.read(APP+"Mods/SDViOSTouchControls/SDViOSTouchControls.dll")).digest()==th

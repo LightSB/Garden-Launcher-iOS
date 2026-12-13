@@ -715,9 +715,9 @@ namespace SDVMobileControls
             int topY = Math.Max(12, (int)(vpH * 0.022f));
 
             // 1. Top-Right Local LAN IP Badge + [COPY] Button (always clear of top-left ESC pill & centered CoopMenu!)
-            int pillH = Math.Clamp((int)(vpH * 0.072f), 40, 62);
-            int copyW = Math.Clamp((int)(vpW * 0.088f), 78, 128);
-            int pillW = Math.Clamp((int)(vpW * 0.30f), 250, Math.Min(430, vpW - safeLeftPx - safeRightPx - 140));
+            int pillH = GardenLang.ClampInt((int)(vpH * 0.072f), 40, 62);
+            int copyW = GardenLang.ClampInt((int)(vpW * 0.088f), 78, 128);
+            int pillW = GardenLang.ClampInt((int)(vpW * 0.30f), 250, Math.Min(430, vpW - safeLeftPx - safeRightPx - 140));
             int pillX = Math.Max(safeLeftPx + 110, vpW - safeRightPx - pillW - 14);
             _ipPillRect = new Rectangle(pillX, topY, pillW, pillH);
             _copyBtnRect = new Rectangle(_ipPillRect.Right - copyW - 6, _ipPillRect.Y + 5, copyW, pillH - 10);
@@ -760,8 +760,8 @@ namespace SDVMobileControls
                 }
                 catch { }
 
-                int pX = Math.Clamp((int)tl.X, safeLeftPx + 16, vpW - 260);
-                int pRight = Math.Clamp((int)br.X, pX + 240, vpW - safeRightPx - 16);
+                int pX = GardenLang.ClampInt((int)tl.X, safeLeftPx + 16, vpW - 260);
+                int pRight = GardenLang.ClampInt((int)br.X, pX + 240, vpW - safeRightPx - 16);
                 int availH = (int)br.Y - slotBottomVpY;
                 if (availH < 92)
                 {
@@ -774,15 +774,15 @@ namespace SDVMobileControls
                 }
                 else
                 {
-                    int pY = Math.Clamp(slotBottomVpY, topY + pillH + 14, vpH - 120);
-                    int pBottom = Math.Clamp((int)br.Y, pY + 92, vpH - 16);
+                    int pY = GardenLang.ClampInt(slotBottomVpY, topY + pillH + 14, vpH - 120);
+                    int pBottom = GardenLang.ClampInt((int)br.Y, pY + 92, vpH - 16);
                     boxVp = new Rectangle(pX, pY, pRight - pX, pBottom - pY);
                 }
             }
             else
             {
-                int w = Math.Clamp((int)(vpW * 0.56f), 360, vpW - safeLeftPx - safeRightPx - 40);
-                int h = Math.Clamp((int)(vpH * 0.42f), 170, vpH - topY - pillH - 40);
+                int w = GardenLang.ClampInt((int)(vpW * 0.56f), 360, vpW - safeLeftPx - safeRightPx - 40);
+                int h = GardenLang.ClampInt((int)(vpH * 0.42f), 170, vpH - topY - pillH - 40);
                 boxVp = new Rectangle((vpW - w) / 2, vpH - h - 22, w, h);
             }
 

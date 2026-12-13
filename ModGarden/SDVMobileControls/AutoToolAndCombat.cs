@@ -2020,10 +2020,42 @@ namespace SDVMobileControls
         public static TileIntent InspectHoldToolTarget(GameLocation loc, Point tile, Farmer who, bool autoTool)
         {
             TileIntent intent = InspectTile(loc, tile, who, autoTool);
-            if (intent.Kind == TileActionKind.UseTool)
-                return intent;
+            if (intent.Kind != TileActionKind.UseTool || !intent.Repeatable)
+                return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
 
-            return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
+            // H22a fix: Never auto-hoe empty dirt, auto-unhoe tilled soil/crops with Pickaxe, or auto-water during Hold-to-Walk!
+            Tool tool = null;
+            if (intent.PreferredToolSlot >= 0 && who?.Items != null && intent.PreferredToolSlot < who.Items.Count)
+                tool = who.Items[intent.PreferredToolSlot] as Tool;
+            else
+                tool = who?.CurrentTool;
+
+            if (tool is Hoe || tool is WateringCan)
+                return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
+
+            if (tool is Pickaxe && loc != null)
+            {
+                Vector2 tv = new Vector2(tile.X, tile.Y);
+                bool hasBreakableObj = loc.objects != null && loc.objects.TryGetValue(tv, out StardewValley.Object obj) && obj != null &&
+                                       (obj.IsBreakableStone() || obj.Name == "Stone" || obj.QualifiedItemId == "(O)294" || obj.QualifiedItemId == "(O)295");
+                bool hasClump = false;
+                if (!hasBreakableObj && loc.resourceClumps != null)
+                {
+                    for (int i = 0; i < loc.resourceClumps.Count; i++)
+                    {
+                        if (loc.resourceClumps[i] != null && loc.resourceClumps[i].occupiesTile(tile.X, tile.Y))
+                        {
+                            hasClump = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasBreakableObj && !hasClump && loc.terrainFeatures != null &&
+                    loc.terrainFeatures.TryGetValue(tv, out TerrainFeature tf) && tf is HoeDirt)
+                    return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
+            }
+
+            return intent;
         }
 
         public static float GetTargetHealth(GameLocation loc, Point tile)

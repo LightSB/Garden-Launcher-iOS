@@ -49,7 +49,7 @@ typedef struct {
 } SDVKeyMapEntry;
 
 static os_unfair_lock gExtLock = OS_UNFAIR_LOCK_INIT;
-static BOOL gExtInitialized = NO;
+static volatile int32_t gExtInitialized = 0;
 static int32_t gNativeTextEditingCount = 0;
 
 // Cached game window dimensions (in UIKit points) updated on main thread
@@ -96,7 +96,8 @@ static void sdvAddKeyMap(GCKeyCode gc, uint16_t xna, uint16_t chN, uint16_t chS)
 }
 
 static void sdvInitKeyMapOnce(void) {
-    if (gKeyMapCount > 0) return;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
     // Letters A-Z (XNA Keys 65..90)
     sdvAddKeyMap(GCKeyCodeKeyA, 65, 'a', 'A');
     sdvAddKeyMap(GCKeyCodeKeyB, 66, 'b', 'B');
@@ -218,6 +219,7 @@ static void sdvInitKeyMapOnce(void) {
     sdvAddKeyMap(GCKeyCodeRightAlt,     165, 0, 0);
     sdvAddKeyMap(GCKeyCodeRightGUI,     92,  0, 0);
     sdvAddKeyMap(GCKeyCodeApplication,  93,  0, 0);
+    });
 }
 
 static void sdvPushTextCharLocked(uint16_t ch) {
@@ -273,7 +275,8 @@ static void sdvAttachKeyboardHandlers(GCKeyboard *kb) {
     };
 }
 
-static void sdvUpdateMouseButtonsLocked(GCMouseInput *mi) {
+static uint32_t sdvReadMouseButtonMask(GCMouseInput *mi) {
+    if (!mi) return 0;
     uint32_t mask = 0;
     if (mi.leftButton.isPressed)   mask |= (1u << 0);
     if (mi.rightButton.isPressed)  mask |= (1u << 1);
@@ -281,6 +284,16 @@ static void sdvUpdateMouseButtonsLocked(GCMouseInput *mi) {
     NSArray<GCControllerButtonInput *> *aux = mi.auxiliaryButtons;
     if (aux.count > 0 && aux[0].isPressed) mask |= (1u << 3);
     if (aux.count > 1 && aux[1].isPressed) mask |= (1u << 4);
+    return mask;
+}
+
+static void sdvUpdateMouseButtonsLocked(GCMouseInput *mi) {
+    uint32_t mask = sdvReadMouseButtonMask(mi);
+    for (GCMouse *m in GCMouse.mice) {
+        if (m.mouseInput && m.mouseInput != mi) {
+            mask |= sdvReadMouseButtonMask(m.mouseInput);
+        }
+    }
     gMouseButtonsLatchedMask |= mask;
     gMouseButtonsMask = mask;
     gMouseActivitySeq++;
@@ -315,12 +328,13 @@ static void sdvAttachMouseHandlers(GCMouse *mouse) {
         os_unfair_lock_unlock(&gExtLock);
     };
 
+    __weak GCMouseInput *weakMi = mi;
     GCControllerButtonValueChangedHandler btnHandler = ^(GCControllerButtonInput *button, float value, BOOL pressed) {
         (void)button; (void)value; (void)pressed;
-        GCMouse *cur = GCMouse.current ?: GCMouse.mice.firstObject;
-        if (!cur.mouseInput) return;
+        GCMouseInput *srcMi = weakMi ?: (GCMouse.current ?: GCMouse.mice.firstObject).mouseInput;
+        if (!srcMi) return;
         os_unfair_lock_lock(&gExtLock);
-        sdvUpdateMouseButtonsLocked(cur.mouseInput);
+        sdvUpdateMouseButtonsLocked(srcMi);
         os_unfair_lock_unlock(&gExtLock);
     };
     mi.leftButton.pressedChangedHandler = btnHandler;
@@ -477,8 +491,16 @@ static void sdvRumbleTeardownOnQueue(void) {
         @try {
             if (gRumblePlayerL) { [gRumblePlayerL stopAtTime:CHHapticTimeImmediate error:nil]; }
             if (gRumblePlayerR) { [gRumblePlayerR stopAtTime:CHHapticTimeImmediate error:nil]; }
-            if (gRumbleEngineL) { [gRumbleEngineL stopWithCompletionHandler:nil]; }
-            if (gRumbleEngineR) { [gRumbleEngineR stopWithCompletionHandler:nil]; }
+            if (gRumbleEngineL) {
+                gRumbleEngineL.stoppedHandler = ^(CHHapticEngineStoppedReason r) { (void)r; };
+                gRumbleEngineL.resetHandler = ^{};
+                [gRumbleEngineL stopWithCompletionHandler:nil];
+            }
+            if (gRumbleEngineR) {
+                gRumbleEngineR.stoppedHandler = ^(CHHapticEngineStoppedReason r) { (void)r; };
+                gRumbleEngineR.resetHandler = ^{};
+                [gRumbleEngineR stopWithCompletionHandler:nil];
+            }
         } @catch (NSException *ignored) { }
     }
     gRumblePlayerL = nil;
@@ -504,11 +526,17 @@ static BOOL sdvRumbleCreateEngineOnQueue(GCController *ctrl, GCHapticsLocality l
         CHHapticEngine *eng = [ctrl.haptics createEngineWithLocality:locality];
         if (!eng) return NO;
         eng.playsHapticsOnly = YES;
+        __weak CHHapticEngine *weakEng = eng;
         eng.resetHandler = ^{
             if (gRumbleQueue) {
                 dispatch_async(gRumbleQueue, ^{
+                    CHHapticEngine *cur = isLeft ? gRumbleEngineL : gRumbleEngineR;
+                    if (!weakEng || cur != weakEng) return;
                     if (isLeft) { gRumbleNeedsRestartL = YES; gRumbleRunningL = NO; gRumblePlayerL = nil; gRumbleAppliedL = 0.0f; }
                     else        { gRumbleNeedsRestartR = YES; gRumbleRunningR = NO; gRumblePlayerR = nil; gRumbleAppliedR = 0.0f; }
+                    os_unfair_lock_lock(&gRumbleLock);
+                    if (isLeft) gRumbleTargetL = 0.0f; else gRumbleTargetR = 0.0f;
+                    os_unfair_lock_unlock(&gRumbleLock);
                 });
             }
         };
@@ -516,8 +544,13 @@ static BOOL sdvRumbleCreateEngineOnQueue(GCController *ctrl, GCHapticsLocality l
             (void)reason;
             if (gRumbleQueue) {
                 dispatch_async(gRumbleQueue, ^{
+                    CHHapticEngine *cur = isLeft ? gRumbleEngineL : gRumbleEngineR;
+                    if (!weakEng || cur != weakEng) return;
                     if (isLeft) { gRumbleNeedsRestartL = YES; gRumbleRunningL = NO; gRumblePlayerL = nil; gRumbleAppliedL = 0.0f; }
                     else        { gRumbleNeedsRestartR = YES; gRumbleRunningR = NO; gRumblePlayerR = nil; gRumbleAppliedR = 0.0f; }
+                    os_unfair_lock_lock(&gRumbleLock);
+                    if (isLeft) gRumbleTargetL = 0.0f; else gRumbleTargetR = 0.0f;
+                    os_unfair_lock_unlock(&gRumbleLock);
                 });
             }
         };
@@ -636,10 +669,16 @@ static void sdvRumbleApplyMotorOnQueue(CHHapticEngine *eng, id<CHHapticPatternPl
         *playerPtr = newPlayer;
 
         if (![newPlayer startAtTime:CHHapticTimeImmediate error:&err]) {
-            if ([eng startAndReturnError:&err] && [newPlayer startAtTime:CHHapticTimeImmediate error:&err]) {
+            id<CHHapticPatternPlayer> retryPlayer = nil;
+            if ([eng startAndReturnError:&err]) {
+                retryPlayer = [eng createPlayerWithPattern:pat error:&err];
+            }
+            if (retryPlayer && [retryPlayer startAtTime:CHHapticTimeImmediate error:&err]) {
+                *playerPtr = retryPlayer;
                 *runningFlag = YES;
                 *appliedPtr = intensity;
             } else {
+                *playerPtr = nil;
                 *runningFlag = NO;
                 *appliedPtr = 0.0f;
                 if (!gRumbleErrLogged) {
@@ -768,8 +807,7 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
 }
 
 -(void)start {
-    if (gExtInitialized) return;
-    gExtInitialized = YES;
+    if (__atomic_load_n(&gExtInitialized, __ATOMIC_ACQUIRE) != 0) return;
     sdvInitKeyMapOnce();
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -797,6 +835,7 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
     if (GCMouse.current) {
         sdvAttachMouseHandlers(GCMouse.current);
     }
+    __atomic_store_n(&gExtInitialized, 1, __ATOMIC_RELEASE);
     sdvBootLogFmt([NSString stringWithFormat:@"[EXT-INPUT] Started (GP=%lu KB=%d Mice=%lu)",
         (unsigned long)GCController.controllers.count,
         GCKeyboard.coalescedKeyboard != nil ? 1 : 0,
@@ -851,9 +890,22 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
 }
 
 -(void)onControllerDisconnected:(NSNotification *)n {
-    (void)n;
-    sdvRumbleStopImmediate(YES);
-    sdvBootLog("[EXT-INPUT] Physical Gamepad disconnected -> stopped CoreHaptics rumble");
+    GCController *disc = [n.object isKindOfClass:GCController.class] ? (GCController *)n.object : nil;
+    if (!disc) {
+        sdvRumbleStopImmediate(YES);
+    } else if (gRumbleQueue) {
+        dispatch_async(gRumbleQueue, ^{
+            if (!gRumbleController || gRumbleController == disc) {
+                os_unfair_lock_lock(&gRumbleLock);
+                gRumbleTargetL = 0.0f;
+                gRumbleTargetR = 0.0f;
+                gRumbleDirty = NO;
+                os_unfair_lock_unlock(&gRumbleLock);
+                sdvRumbleTeardownOnQueue();
+            }
+        });
+    }
+    sdvBootLog("[EXT-INPUT] Physical Gamepad disconnected -> checked CoreHaptics rumble");
 }
 
 -(void)onKeyboardConnected:(NSNotification *)n {
@@ -864,6 +916,10 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
 
 -(void)onKeyboardDisconnected:(NSNotification *)n {
     (void)n;
+    os_unfair_lock_lock(&gExtLock);
+    gKbLatchedCount = 0;
+    gTextRingHead = gTextRingTail;
+    os_unfair_lock_unlock(&gExtLock);
     sdvBootLog("[EXT-INPUT] Physical Keyboard disconnected");
 }
 
@@ -887,6 +943,8 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
         gHasHoverSeen = NO;
         gMouseButtonsMask = 0;
         gMouseButtonsLatchedMask = 0;
+        gMouseScrollPending = 0;
+        gMouseScrollAccum = 0.0f;
     }
     os_unfair_lock_unlock(&gExtLock);
     sdvBootLog("[EXT-INPUT] Physical Mouse disconnected");
@@ -911,7 +969,10 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
     gActiveDirectTouchCount = 0;
     gMouseButtonsMask = 0;
     gMouseButtonsLatchedMask = 0;
+    gMouseScrollPending = 0;
+    gMouseScrollAccum = 0.0f;
     gKbLatchedCount = 0;
+    gTextRingHead = gTextRingTail;
     os_unfair_lock_unlock(&gExtLock);
 }
 
@@ -934,7 +995,7 @@ void sdv_ext_set_rumble(float leftMotor, float rightMotor) {
 @end
 
 static void sdvExtSetGardenOpen(BOOL open) {
-    gGardenOpenCached = open ? 1 : 0;
+    __atomic_store_n(&gGardenOpenCached, open ? 1 : 0, __ATOMIC_RELEASE);
     if (open) {
         sdvRumbleStopImmediate(NO);
     }
@@ -946,6 +1007,14 @@ static void sdvExtSetGardenOpen(BOOL open) {
         gKbLatchedCount = 0;
         gTextRingHead = gTextRingTail;
     }
+    os_unfair_lock_unlock(&gExtLock);
+}
+
+static void sdvExtUpdateWindowSize(CGFloat w, CGFloat h) {
+    if (w < 100.0 || h < 100.0) return;
+    os_unfair_lock_lock(&gExtLock);
+    gExtWinW = w;
+    gExtWinH = h;
     os_unfair_lock_unlock(&gExtLock);
 }
 
@@ -988,7 +1057,7 @@ int32_t sdv_ext_poll_input(SDVExtInputSnapshot *outSnap) {
     outSnap->structSize = (int32_t)sizeof(SDVExtInputSnapshot);
 
     @autoreleasepool {
-    if (!gExtInitialized) {
+    if (__atomic_load_n(&gExtInitialized, __ATOMIC_ACQUIRE) == 0) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [[SDVExternalInputHost shared] start];
             if (gSdvGardenHost) {
@@ -1108,15 +1177,13 @@ int32_t sdv_ext_poll_input(SDVExtInputSnapshot *outSnap) {
     outSnap->mouseNormX = gMouseNormX;
     outSnap->mouseNormY = gMouseNormY;
     if (!suppressed) {
-        if (curMouse && curMouse.mouseInput) {
-            GCMouseInput *mi = curMouse.mouseInput;
+        NSArray<GCMouse *> *mice = GCMouse.mice;
+        if (mice.count > 0 || (curMouse && curMouse.mouseInput)) {
             uint32_t mask = 0;
-            if (mi.leftButton.isPressed)   mask |= (1u << 0);
-            if (mi.rightButton.isPressed)  mask |= (1u << 1);
-            if (mi.middleButton.isPressed) mask |= (1u << 2);
-            NSArray<GCControllerButtonInput *> *aux = mi.auxiliaryButtons;
-            if (aux.count > 0 && aux[0].isPressed) mask |= (1u << 3);
-            if (aux.count > 1 && aux[1].isPressed) mask |= (1u << 4);
+            if (curMouse && curMouse.mouseInput) mask |= sdvReadMouseButtonMask(curMouse.mouseInput);
+            for (GCMouse *m in mice) {
+                if (m.mouseInput) mask |= sdvReadMouseButtonMask(m.mouseInput);
+            }
             gMouseButtonsMask = mask;
         }
         outSnap->mouseButtonsMask = gMouseButtonsMask | gMouseButtonsLatchedMask;

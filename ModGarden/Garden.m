@@ -144,18 +144,19 @@ static NSData *stripJson5ForIOS14(NSData *raw) {
     NSUInteger len = raw.length, start = 0;
     if (len >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) start = 3;
     NSMutableData *out = [NSMutableData dataWithCapacity:len];
-    BOOL inStr = NO, esc = NO;
+    unsigned char quoteChar = 0;
+    BOOL esc = NO;
     for (NSUInteger i = start; i < len; ) {
         unsigned char c = b[i];
-        if (inStr) {
+        if (quoteChar != 0) {
             [out appendBytes:&c length:1];
             if (esc) esc = NO;
             else if (c == '\\') esc = YES;
-            else if (c == '"') inStr = NO;
+            else if (c == quoteChar) quoteChar = 0;
             i++;
             continue;
         }
-        if (c == '"') { inStr = YES; [out appendBytes:&c length:1]; i++; continue; }
+        if (c == '"' || c == '\'') { quoteChar = c; [out appendBytes:&c length:1]; i++; continue; }
         if (c == '/' && i + 1 < len && b[i+1] == '/') {
             i += 2;
             while (i < len && b[i] != '\n' && b[i] != '\r') i++;
@@ -187,12 +188,14 @@ static NSData *stripJson5ForIOS14(NSData *raw) {
 static id jsonAt(NSString *p) {
     NSData *raw = readFile(p);
     if (!raw.length) fail([NSString stringWithFormat:SDVL(@"%@ — empty file.", @"%@ — tệp trống."), p.lastPathComponent]);
-    // Handle UTF-16LE / UTF-16BE BOM transparently (common in Windows-edited Vietnamese mods!)
+    // Handle UTF-16LE / UTF-16BE / UTF-8 BOM transparently (common in Windows-edited Vietnamese mods!)
     const unsigned char *b = (const unsigned char *)raw.bytes;
     if (raw.length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
         NSStringEncoding enc = (b[0] == 0xFF) ? NSUTF16LittleEndianStringEncoding : NSUTF16BigEndianStringEncoding;
         NSString *s = [[NSString alloc] initWithData:[raw subdataWithRange:NSMakeRange(2, raw.length - 2)] encoding:enc];
         if (s) raw = [s dataUsingEncoding:NSUTF8StringEncoding];
+    } else if (raw.length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        raw = [raw subdataWithRange:NSMakeRange(3, raw.length - 3)];
     }
     // Always strip UTF-8 BOM + JSON5 comments/trailing commas for maximum compatibility across iOS 14-27+
     NSData *sanitized = stripJson5ForIOS14(raw);
@@ -200,7 +203,7 @@ static id jsonAt(NSString *p) {
     id j = nil;
     if (@available(iOS 15.0, *)) {
         j = [NSJSONSerialization JSONObjectWithData:sanitized options:NSJSONReadingJSON5Allowed | NSJSONReadingAllowFragments error:&e];
-        if (!j) j = [NSJSONSerialization JSONObjectWithData:raw options:NSJSONReadingJSON5Allowed error:&e];
+        if (!j) j = [NSJSONSerialization JSONObjectWithData:raw options:NSJSONReadingJSON5Allowed | NSJSONReadingAllowFragments error:&e];
     } else {
         j = [NSJSONSerialization JSONObjectWithData:sanitized options:NSJSONReadingAllowFragments error:&e];
     }
@@ -286,26 +289,49 @@ static void sdvRepairSandboxPermissions(NSString *docsPath) {
     } @catch (NSException *ex) { }
 }
 
-static void sdvMoveMergeDir(NSString *srcDir, NSString *dstDir) {
-    if (!dir(srcDir)) return;
+static BOOL sdvMoveMergeDirDepth(NSString *srcDir, NSString *dstDir, int depth) {
+    if (depth > 16 || !srcDir.length || !dstDir.length) return NO;
+    struct stat st;
+    if (lstat(srcDir.fileSystemRepresentation, &st) != 0 || S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) return NO;
     if (![fm() fileExistsAtPath:dstDir]) {
         [fm() createDirectoryAtPath:dstDir.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        if ([fm() moveItemAtPath:srcDir toPath:dstDir error:nil]) return;
+        if ([fm() moveItemAtPath:srcDir toPath:dstDir error:nil]) return YES;
     }
     [fm() createDirectoryAtPath:dstDir withIntermediateDirectories:YES attributes:nil error:nil];
+    BOOL allMoved = YES;
     for (NSString *sub in ([fm() contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])) {
         NSString *sp = join(srcDir, sub);
         NSString *dp = join(dstDir, sub);
-        if (dir(sp)) {
-            sdvMoveMergeDir(sp, dp);
+        struct stat cst;
+        if (lstat(sp.fileSystemRepresentation, &cst) != 0) { allMoved = NO; continue; }
+        if (S_ISLNK(cst.st_mode)) { allMoved = NO; continue; }
+        if (S_ISDIR(cst.st_mode)) {
+            if (!sdvMoveMergeDirDepth(sp, dp, depth + 1)) allMoved = NO;
         } else {
+            NSString *tmpBak = nil;
             if ([fm() fileExistsAtPath:dp]) {
-                sdvRemoveItemQuiet(dp);
+                tmpBak = [dp stringByAppendingString:@".sdv_merge_bak"];
+                sdvRemoveItemQuiet(tmpBak);
+                if (![fm() moveItemAtPath:dp toPath:tmpBak error:nil]) {
+                    tmpBak = nil;
+                }
             }
-            [fm() moveItemAtPath:sp toPath:dp error:nil];
+            if ([fm() moveItemAtPath:sp toPath:dp error:nil]) {
+                if (tmpBak) sdvRemoveItemQuiet(tmpBak);
+            } else {
+                if (tmpBak) [fm() moveItemAtPath:tmpBak toPath:dp error:nil];
+                allMoved = NO;
+            }
         }
     }
-    sdvRemoveItemQuiet(srcDir);
+    if (allMoved) {
+        (void)rmdir(srcDir.fileSystemRepresentation);
+    }
+    return allMoved;
+}
+
+static void sdvMoveMergeDir(NSString *srcDir, NSString *dstDir) {
+    (void)sdvMoveMergeDirDepth(srcDir, dstDir, 0);
 }
 
 // Organizes Documents/ cleanly for Apple's Files (Tệp) app:
@@ -1749,52 +1775,57 @@ static NSUInteger importGameDataWithLibArchive(NSURL *url, NSString *docsPath) {
         }
         void *entry = NULL;
         unsigned count = 0;
-        for (;;) {
-            int rc = api->next_header(a, &entry);
-            if (rc == 1) break;
-            if (rc < 0 && rc != -20) break;
-            if (++count > 80000) { api->read_free(a); fail(SDVL(@"Package exceeds 80,000 entries.", @"Gói vượt quá 80.000 mục.")); }
-            @autoreleasepool {
-                if (api->entry_is_encrypted && api->entry_is_encrypted(entry)) {
-                    api->read_free(a);
-                    fail(SDVL(@"Data package is password-protected. Extract it first, then select the folder.", @"Gói dữ liệu có đặt mật khẩu bảo vệ. Hãy giải nén bằng mật khẩu trước rồi chọn lại!"));
+        @try {
+            for (;;) {
+                int rc = api->next_header(a, &entry);
+                if (rc == 1) break;
+                if (rc < 0 && rc != -20) {
+                    const char *es = api->error_string ? api->error_string(a) : NULL;
+                    fail([NSString stringWithFormat:SDVL(@"Archive read failed (%s). Please re-download or extract on PC first.", @"Đọc gói nén thất bại (%s). Hãy tải lại hoặc giải nén trước."), es ?: "corrupt or unsupported archive"]);
                 }
-                NSString *raw = decodeLibArchiveEntryName(api, entry);
-                if (api->data_skip) api->data_skip(a);
-                if (!raw.length) continue;
-                raw = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
-                if (isJunkArchiveEntry(raw) || [raw hasSuffix:@"/"]) continue;
-                NSArray<NSString *> *parts = raw.pathComponents;
-                NSString *lastLow = raw.lastPathComponent.lowercaseString;
-                NSString *extLow = raw.pathExtension.lowercaseString;
-                if ([lastLow isEqualToString:@"stardew valley.dll"] || [lastLow isEqualToString:@"stardewvalley.dll"]) {
-                    NSString *pref = (parts.count > 1) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]] stringByAppendingString:@"/"] : @"";
-                    if (bestScore < 100 || (bestScore == 100 && pref.length < bestPrefix.length)) { bestScore = 100; bestPrefix = pref; wrapIntoContent = NO; }
-                } else if (sdvIsPcCompanionCoreDllName(lastLow)) {
-                    NSString *pref = (parts.count > 1) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]] stringByAppendingString:@"/"] : @"";
-                    if (bestScore < 92 || (bestScore == 92 && pref.length < bestPrefix.length)) { bestScore = 92; bestPrefix = pref; wrapIntoContent = NO; }
-                } else if ([lastLow isEqualToString:@"stardewmoddingapi.dll"]) {
-                    NSString *pref = (parts.count > 1) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]] stringByAppendingString:@"/"] : @"";
-                    if (bestScore < 80) { bestScore = 80; bestPrefix = pref; wrapIntoContent = NO; }
-                } else {
-                    for (NSUInteger k = 0; k + 1 < parts.count; k++) {
-                        NSString *seg = parts[k].lowercaseString;
-                        if ([seg isEqualToString:@"content"] || [seg isEqualToString:@"smapi-internal"]) {
-                            NSInteger sc = [seg isEqualToString:@"content"] ? 90 : 70;
-                            NSString *pref = (k > 0) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, k)]] stringByAppendingString:@"/"] : @"";
-                            if (bestScore < sc || (bestScore == sc && pref.length < bestPrefix.length)) { bestScore = sc; bestPrefix = pref; wrapIntoContent = NO; }
-                            break;
-                        }
-                        if (hasExistingSdv && sdvIsKnownContentSubfolder(seg) && sdvIsKnownContentAssetExt(extLow)) {
-                            NSString *pref = (k > 0) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, k)]] stringByAppendingString:@"/"] : @"";
-                            if (bestScore < 85 || (bestScore == 85 && pref.length < bestPrefix.length)) { bestScore = 85; bestPrefix = pref; wrapIntoContent = YES; }
-                            break;
+                if (++count > 80000) fail(SDVL(@"Package exceeds 80,000 entries.", @"Gói vượt quá 80.000 mục."));
+                @autoreleasepool {
+                    if (api->entry_is_encrypted && api->entry_is_encrypted(entry)) {
+                        fail(SDVL(@"Data package is password-protected. Extract it first, then select the folder.", @"Gói dữ liệu có đặt mật khẩu bảo vệ. Hãy giải nén bằng mật khẩu trước rồi chọn lại!"));
+                    }
+                    NSString *raw = decodeLibArchiveEntryName(api, entry);
+                    if (api->data_skip) api->data_skip(a);
+                    if (!raw.length) continue;
+                    raw = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+                    if (isJunkArchiveEntry(raw) || [raw hasSuffix:@"/"]) continue;
+                    NSArray<NSString *> *parts = raw.pathComponents;
+                    NSString *lastLow = raw.lastPathComponent.lowercaseString;
+                    NSString *extLow = raw.pathExtension.lowercaseString;
+                    if ([lastLow isEqualToString:@"stardew valley.dll"] || [lastLow isEqualToString:@"stardewvalley.dll"]) {
+                        NSString *pref = (parts.count > 1) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]] stringByAppendingString:@"/"] : @"";
+                        if (bestScore < 100 || (bestScore == 100 && pref.length < bestPrefix.length)) { bestScore = 100; bestPrefix = pref; wrapIntoContent = NO; }
+                    } else if (sdvIsPcCompanionCoreDllName(lastLow)) {
+                        NSString *pref = (parts.count > 1) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]] stringByAppendingString:@"/"] : @"";
+                        if (bestScore < 92 || (bestScore == 92 && pref.length < bestPrefix.length)) { bestScore = 92; bestPrefix = pref; wrapIntoContent = NO; }
+                    } else if ([lastLow isEqualToString:@"stardewmoddingapi.dll"]) {
+                        NSString *pref = (parts.count > 1) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]] stringByAppendingString:@"/"] : @"";
+                        if (bestScore < 80) { bestScore = 80; bestPrefix = pref; wrapIntoContent = NO; }
+                    } else {
+                        for (NSUInteger k = 0; k + 1 < parts.count; k++) {
+                            NSString *seg = parts[k].lowercaseString;
+                            if ([seg isEqualToString:@"content"] || [seg isEqualToString:@"smapi-internal"]) {
+                                NSInteger sc = [seg isEqualToString:@"content"] ? 90 : 70;
+                                NSString *pref = (k > 0) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, k)]] stringByAppendingString:@"/"] : @"";
+                                if (bestScore < sc || (bestScore == sc && pref.length < bestPrefix.length)) { bestScore = sc; bestPrefix = pref; wrapIntoContent = NO; }
+                                break;
+                            }
+                            if (hasExistingSdv && sdvIsKnownContentSubfolder(seg) && sdvIsKnownContentAssetExt(extLow)) {
+                                NSString *pref = (k > 0) ? [[NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, k)]] stringByAppendingString:@"/"] : @"";
+                                if (bestScore < 85 || (bestScore == 85 && pref.length < bestPrefix.length)) { bestScore = 85; bestPrefix = pref; wrapIntoContent = YES; }
+                                break;
+                            }
                         }
                     }
                 }
             }
+        } @finally {
+            api->read_free(a);
         }
-        api->read_free(a);
     }
 
     if (bestScore < 0 || bestPrefix == nil) {
@@ -1831,7 +1862,10 @@ static NSUInteger importGameDataWithLibArchive(NSURL *url, NSString *docsPath) {
         for (;;) {
             int rc = api->next_header(a, &entry);
             if (rc == 1) break;
-            if (rc < 0 && rc != -20) break;
+            if (rc < 0 && rc != -20) {
+                const char *es = api->error_string ? api->error_string(a) : NULL;
+                fail([NSString stringWithFormat:SDVL(@"Archive extraction failed mid-stream (%s).", @"Giải nén gói dữ liệu bị lỗi giữa chừng (%s)."), es ?: "corrupt or unsupported archive"]);
+            }
             @autoreleasepool {
                 NSString *raw = decodeLibArchiveEntryName(api, entry);
                 unsigned int ft = api->entry_filetype ? (api->entry_filetype(entry) & 0170000) : 0;
@@ -1889,8 +1923,8 @@ static NSUInteger importGameDataWithLibArchive(NSURL *url, NSString *docsPath) {
                         unlink(dst.fileSystemRepresentation);
                         fail([NSString stringWithFormat:SDVL(@"Failed to extract '%@' (%s).", @"Giải nén tệp '%@' thất bại (%s)."), rel.lastPathComponent, es ?: "unsupported compression"]);
                     }
-                    if ((totalBytes += (uint64_t)rd) > 8ULL * 1024 * 1024 * 1024) { fclose(fp); fail(SDVL(@"Exceeded 8 GB size limit.", @"Vượt giới hạn dung lượng 8 GB.")); }
-                    if (fwrite(buf, 1, (size_t)rd, fp) != (size_t)rd) { fclose(fp); fail(SDVL(@"Failed to write game data (check free storage).", @"Không ghi được dữ liệu game (kiểm tra bộ nhớ trống).")); }
+                    if ((totalBytes += (uint64_t)rd) > 8ULL * 1024 * 1024 * 1024) { fclose(fp); unlink(dst.fileSystemRepresentation); fail(SDVL(@"Exceeded 8 GB size limit.", @"Vượt giới hạn dung lượng 8 GB.")); }
+                    if (fwrite(buf, 1, (size_t)rd, fp) != (size_t)rd) { fclose(fp); unlink(dst.fileSystemRepresentation); fail(SDVL(@"Failed to write game data (check free storage).", @"Không ghi được dữ liệu game (kiểm tra bộ nhớ trống).")); }
                 }
                 fclose(fp);
                 chmod(dst.fileSystemRepresentation, 0644);
@@ -2421,7 +2455,12 @@ static NSInteger sdvCompareSemver(NSString *a, NSString *b) {
     NSInteger rb = sdvSemverSuffixRank(tb);
     if (ra < rb) return -1;
     if (ra > rb) return 1;
-    return [ta localizedStandardCompare:tb];
+    if (ra == 0) return 0;
+    NSRange da = [ta rangeOfString:@"-"];
+    NSRange db = [tb rangeOfString:@"-"];
+    NSString *sa = (da.location != NSNotFound) ? [[ta substringFromIndex:da.location + 1] componentsSeparatedByString:@"+"].firstObject : @"";
+    NSString *sb = (db.location != NSNotFound) ? [[tb substringFromIndex:db.location + 1] componentsSeparatedByString:@"+"].firstObject : @"";
+    return [sa localizedStandardCompare:sb];
 }
 
 static void sdvExtractCpLoadTargetsRecursive(NSString *jsonPath, NSString *packDir, NSMutableSet<NSString *> *targets, NSMutableSet<NSString *> *visited, int depth) {
@@ -2923,11 +2962,11 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                 : SDVL(@"0% JIT Interpreter Detour", @"0% JIT Interpreter Detour");
             addIssue(@"harmony0jit:summary", @"info",
                 [NSString stringWithFormat:SDVL(@"Harmony Engine Active (%lu C# mods · %@)", @"Harmony Engine đang bật (%lu mod C# · %@)"), (unsigned long)harmonyMods.count, modeLabel],
-                [NSString stringWithFormat:SDVL(@"Includes: %@. Real Harmony patching is active (%d active detours). If a specific mod crashes, you can toggle Safe Mode OFF in Controls & Engine → Engine.", @"Gồm: %@. Cơ chế móc nối Harmony thật đang chạy (%d móc nối đang hoạt động). Nếu có mod cũ bị văng, bạn có thể tắt Harmony ở Điều khiển & Máy → Hiệu năng."), sample, sdv_harmony_get_detour_count()],
+                [NSString stringWithFormat:SDVL(@"Includes: %@. Real Harmony patching is active (%d active detours). If a specific mod crashes, you can disable Harmony Engine in Controls & Engine → Engine.", @"Gồm: %@. Cơ chế móc nối Harmony thật đang chạy (%d móc nối đang hoạt động). Nếu có mod cũ bị văng, bạn có thể tắt Harmony ở Điều khiển & Máy → Hiệu năng."), sample, sdv_harmony_get_detour_count()],
                 nil);
         } else {
             addIssue(@"harmony0jit:summary", @"info",
-                [NSString stringWithFormat:SDVL(@"Harmony Safe Mode OFF (%lu C# mods skipped)", @"Harmony đang TẮT (%lu mod C# bị bỏ qua)"), (unsigned long)harmonyMods.count],
+                [NSString stringWithFormat:SDVL(@"Harmony Engine OFF (%lu C# mods skipped)", @"Harmony đang TẮT (%lu mod C# bị bỏ qua)"), (unsigned long)harmonyMods.count],
                 [NSString stringWithFormat:SDVL(@"Includes: %@. Harmony Engine is turned OFF in Settings. Enable Harmony Mod Engine in Controls & Engine → Engine and restart to activate full C# mod features.", @"Gồm: %@. Bạn đang tắt Harmony Engine trong Cài đặt. Bật lại ở Điều khiển & Máy → Hiệu năng rồi mở lại app để chạy đầy đủ tính năng mod C#."), sample],
                 nil);
         }
@@ -3011,7 +3050,7 @@ static NSDictionary *sdvHealInstalledCaseSensitivity(NSString *root) {
         NSArray<NSString *> *canonicalTopDirs = @[
             @"Animals", @"Buildings", @"Characters", @"Data", @"Effects", @"Fonts",
             @"LooseSprites", @"Maps", @"Minigames", @"Portraits", @"Strings",
-            @"TerrainFeatures", @"TileSheets", @"VolcanoLayouts", @"XACT"
+            @"TerrainFeatures", @"TileSheets", @"VolcanoDungeon", @"VolcanoLayouts", @"XACT"
         ];
         NSDictionary<NSString *, NSString *> *canonByLow = ({
             NSMutableDictionary *d = [NSMutableDictionary dictionary];
@@ -3027,18 +3066,28 @@ static NSDictionary *sdvHealInstalledCaseSensitivity(NSString *root) {
             if (![fm() fileExistsAtPath:rightDir]) {
                 if (sdvSafeCaseRenameInDir(contentDir, entry, canon)) fixedContent++;
             } else if (dir(rightDir)) {
-                // Merge mis-cased files from wrongDir into canonical rightDir (matching existing file casing inside rightDir)
+                // Unlock permissions first so read-only PC/Steam files can always be copied safely
+                sdvUnlockPermissionsRecursive(wrongDir);
+                BOOL allCopied = YES;
                 for (NSString *subRel in files(wrongDir)) {
                     NSString *canonSub = sdvCanonicalizeContentSubpath(root, join(canon, subRel));
                     NSString *srcF = join(wrongDir, subRel);
                     NSString *dstF = join(contentDir, canonSub);
                     NSData *d = [NSData dataWithContentsOfFile:srcF options:NSDataReadingMappedIfSafe error:nil];
-                    if (d.length) {
-                        writeFile(d, dstF);
-                        fixedContent++;
+                    if (d != nil) {
+                        @try {
+                            writeFile(d, dstF);
+                            fixedContent++;
+                        } @catch (NSException *ex) {
+                            allCopied = NO;
+                        }
+                    } else {
+                        allCopied = NO;
                     }
                 }
-                sdvRemoveItemQuiet(wrongDir);
+                if (allCopied) {
+                    sdvRemoveItemQuiet(wrongDir);
+                }
             }
         }
     }
@@ -3454,8 +3503,8 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"3.0.8"
-#define kSDVAppBuild   30008
+#define kSDVAppVersion @"3.0.9"
+#define kSDVAppBuild   30009
 
 static BOOL sdvHarmonyEngineEnabledForDocs(NSString *docsPath) {
     if (!docsPath.length) return YES;
@@ -3641,6 +3690,14 @@ static NSUInteger sdvApplyModProfileMode(NSString *root, NSString *mode) {
         if (!targetOnClean) fail(SDVL(@"Saved mod profile not found.", @"Không tìm thấy hồ sơ Mod đã lưu."));
     }
 
+    NSMutableSet<NSString *> *activeClean = [NSMutableSet set];
+    for (NSDictionary *m in cat) {
+        if ([m[@"enabled"] boolValue]) {
+            NSString *cl = [m[@"cleanFolder"] lowercaseString];
+            if (cl.length) [activeClean addObject:cl];
+        }
+    }
+
     NSUInteger toggled = 0;
     for (NSDictionary *m in cat) {
         if ([m[@"protected"] boolValue]) continue;
@@ -3654,8 +3711,12 @@ static NSUInteger sdvApplyModProfileMode(NSString *root, NSString *mode) {
         } else if (targetOnClean) {
             wantOn = [targetOnClean containsObject:cleanLow];
         }
+        if (!curOn && wantOn && [activeClean containsObject:cleanLow]) {
+            continue;
+        }
         if (curOn != wantOn) {
             toggleModEnabled(root, m[@"topFolder"]);
+            if (wantOn && cleanLow.length) [activeClean addObject:cleanLow];
             toggled++;
         }
     }

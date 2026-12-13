@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.9] — 2026-12-13
+
+- **Critical Gameplay, UI & Inventory Fixes**: Fixed first-launch `SDVLanguageWelcomeViewController` softlock, permanent furniture deletion on remote placement/pickup (`Stack == 0`), `Chest.clearNulls()` neighbor item overwrite in Better Chests / Expanded Storage, 6 arcade minigames per-frame touch reset, `VirtualGamepad` (`mode = 0`) touch deadlock, QuickLoad machine/Hopper catch-up, Hold-to-Walk tool guard, Edit Layout pinch tracking, Shift/Ctrl menu chord touches, Golden Coconut `GeodeMenu` stuck stack, and stuck external mouse buttons.
+- **Audio, Harmony & IL Patcher Hardening**: Protected playing/paused BGM from `.ogg` LRU eviction, switched `_lazyPaths` to `ConditionalWeakTable`, fixed OpenAL Watchdog vs iOS audio interruptions (`sdv_is_audio_interrupted`), fixed `Respect Mute Switch` (`OSStatus -50`) & `AVAudioSessionMediaServicesWereResetNotification`, fixed Vorbis 3ch/5.1 downmix, fixed dead branch targets in `EnsureHarmonyPatched` & `ConfigureBufferedEngineLogger`, fixed chained-float `Conv_I4` truncation + branch/EH retargeting in `SanitizeMonoCompatIL`, and preserved stacked 0% JIT Harmony detours on unpatch/re-detour.
+- **ARM64 JIT, StikDebug TXM & Launcher Hardening**: Eliminated all TLS accesses from `sdv_wx_sig_handler` (`0 TLVP_LOAD`), enforced `-march=armv8-a+nolse -mno-outline-atomics`, added per-slot seqlocks and overlapping cross-chunk `memmove` (`jmmov00`), fixed `universal.js` `vCont;S` stop-packet handling & exit guards, fixed IOKit/preboot TXM detection & `SIGTRAP` guards, hardened `libarchive`/SaveSlot atomic writes/Case-Healer/CoreHaptics, and refactored `MobileControlsEngine` into 5 `partial` files + extracted `scripts/jit/{main_jit.m,universal.js}`.
+
+---
+
 ## [3.0.8] — 2026-12-12
 
 - **Fixed 100% Audio Loss & `UI Info Suite 2` Crash**: Promoted `SoundEffect._duration` and `SoundEffect..ctor(Stream)` from `private` to `internal` in `MonoGame.Framework.dll` (0 token shifts), eliminating Mono `FieldAccessException` / `MethodAccessException`, OpenAL `32/32` source leaks, `InstancePlayLimitException` log storms, and thermal spikes across all 3 editions.

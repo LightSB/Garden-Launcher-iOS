@@ -173,12 +173,12 @@ namespace SDVMobileControls
 
                 if (_kind == ArcadeKind.JunimoKart)
                 {
-                    // Tapping anywhere except top-left ESC / top-right PAUSE jumps cleanly!
+                    // Tapping anywhere except top-left ESC / top-right PAUSE jumps/starts cleanly while preserving exact tap coordinates!
                     if (!_escBtnRect.Contains(pt) && !_pauseBtnRect.Contains(pt))
                     {
                         _activeKeys.Add(Keys.Space);
                         _mouseLeftDown = true;
-                        _mousePos = new Point(vpW / 2, vpH / 2);
+                        _mousePos = pt;
                     }
                     continue;
                 }

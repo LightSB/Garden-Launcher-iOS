@@ -55,6 +55,72 @@ namespace SDVMobileControls
         }
 
         public static string L(string en, string vi) => IsVi ? vi : en;
+
+        /// <summary>
+        /// Safe integer clamp that never throws ArgumentException if max &lt; min on narrow/transitional viewports.
+        /// </summary>
+        public static int ClampInt(int value, int min, int max)
+        {
+            if (max < min) return max;
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        public static float ClampFloat(float value, float min, float max)
+        {
+            if (max < min) return max;
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        /// <summary>
+        /// Folds Vietnamese diacritics and common UI punctuation into ASCII-safe characters so vanilla English
+        /// Game1.smallFont and 5x7 OverlayFont never throw MissingGlyph or drop letters when no Vietnamese font mod is installed.
+        /// </summary>
+        public static string ToAsciiSafe(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return text;
+
+            bool needsFold = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] > 127)
+                {
+                    needsFold = true;
+                    break;
+                }
+            }
+            if (!needsFold)
+                return text;
+
+            string norm = text.Normalize(NormalizationForm.FormD);
+            var sb = new StringBuilder(norm.Length);
+            for (int i = 0; i < norm.Length; i++)
+            {
+                char c = norm[i];
+                var cat = CharUnicodeInfo.GetUnicodeCategory(c);
+                if (cat == UnicodeCategory.NonSpacingMark)
+                    continue;
+                switch (c)
+                {
+                    case 'đ': sb.Append('d'); break;
+                    case 'Đ': sb.Append('D'); break;
+                    case '×': sb.Append('x'); break;
+                    case '·': case '•': sb.Append('-'); break;
+                    case '—': case '–': sb.Append('-'); break;
+                    case '★': sb.Append('*'); break;
+                    case '…': sb.Append("..."); break;
+                    default:
+                        if (c >= 32 && c <= 126) sb.Append(c);
+                        else if (c == '\n' || c == '\r' || c == '\t') sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
     }
 
     public enum MobileControlMode

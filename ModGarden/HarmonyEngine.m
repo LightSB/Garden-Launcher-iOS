@@ -1,5 +1,5 @@
 // ============================================================================
-// Garden Launcher iOS v3.0.8 — Universal Dual Harmony Engine
+// Garden Launcher iOS v3.0.9 — Universal Dual Harmony Engine
 //   Mode 1 (0% JIT):     Mono 8.0.33 Interpreter Detour via MINT_TIER_ENTER_METHOD
 //                        + Coop GC Unsafe P/Invoke transition
 //                        + Boot-time INTERP_OPT_TIERING disable (0x1005fb248: 0x3f -> 0x2f)
@@ -158,11 +158,16 @@ typedef void  (*sdv_mono_exit_gc_unsafe_fn)(void *cookie, void *stackdata);
 typedef void  (*sdv_mono_error_cleanup_fn)(void *mono_error);
 typedef const char *(*sdv_mono_error_get_message_fn)(void *mono_error);
 
+#define SDV_MAX_SUPERSEDED_REPLS 8
+
 typedef struct {
     void *orig_method;
     void *orig_im;
     void *pre_opt_im;         // Non-NULL if Mono already tiered up orig_im BEFORE Harmony detoured it!
     void *cur_repl_im;
+    void *superseded_repls[SDV_MAX_SUPERSEDED_REPLS];
+    const uint16_t *superseded_codes[SDV_MAX_SUPERSEDED_REPLS];
+    int      superseded_count;
     const uint16_t *saved_code;
     const uint16_t *pre_opt_saved_code;
     uint32_t saved_stack_size;
@@ -366,8 +371,8 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         setenv("GARDEN_HARMONY_ENABLED", cfgOn ? "1" : "0", 1);
         setenv("GARDEN_HARMONY_MODE", cfgOn ? "jit" : "off", 1);
         sdvHarmonyLogLine(cfgOn
-            ? "[GardenHarmony v3.0.8] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (atomic B + Family bypass)."
-            : "[GardenHarmony v3.0.8] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
+            ? "[GardenHarmony v3.0.9] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (atomic B + Family bypass)."
+            : "[GardenHarmony v3.0.9] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
         return;
     }
 
@@ -428,7 +433,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "unsupported", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.8] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.9] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
         return;
     }
 
@@ -450,7 +455,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "off", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.8] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.9] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
         return;
     }
 
@@ -488,7 +493,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
 
     char buf[384];
     snprintf(buf, sizeof(buf),
-             "[GardenHarmony v3.0.8] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, interp_opt=0x%x tiering=%s, Coop GC Unsafe + Family method/field parity, 0%% RX writes).",
+             "[GardenHarmony v3.0.9] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, interp_opt=0x%x tiering=%s, Coop GC Unsafe + Family method/field parity, 0%% RX writes).",
              (unsigned long long)(uintptr_t)foundSlide,
              (unsigned)interpOptAfter,
              (interpOptAfter && !(interpOptAfter & SDV_INTERP_OPT_TIERING_BIT)) ? "OFF" : "ON");
@@ -647,7 +652,7 @@ static int sdvEnsureImethodTransformed(void *im, const char *role) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "%s transform MonoError(%u): %s",
                  role ? role : "imethod", (unsigned)errCode, (msg && msg[0]) ? msg : "unknown");
         char logBuf[640];
-        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.8] ERROR: %s", gHarmonyLastErr);
+        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.9] ERROR: %s", gHarmonyLastErr);
         sdvHarmonyLogLine(logBuf);
         if (gFnErrorCleanup) gFnErrorCleanup(errBuf);
         return -4;
@@ -713,7 +718,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     } else if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
                sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "InterpMethod ABI self-check failed");
-        sdvHarmonyLogLine("[GardenHarmony v3.0.8] ERROR: InterpMethod ABI self-check failed!");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.9] ERROR: InterpMethod ABI self-check failed!");
         preErr = -5;
     } else if (sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE) == SDV_IM_CODE_COMPILED) {
         // Reject AOT-compiled methods (System.Private.CoreLib.aotdata.arm64) safely
@@ -775,6 +780,22 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
         slot->orig_im     = orig_im;
     }
 
+    // If repl_im was previously superseded on this slot, restore its original code pointer BEFORE clearing optimized_imethod!
+    for (int k = 0; k < slot->superseded_count; k++) {
+        if (slot->superseded_repls[k] == repl_im) {
+            if (slot->superseded_codes[k]) {
+                sdvImWritePtr(repl_im, SDV_IM_OFF_CODE, slot->superseded_codes[k]);
+                __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            }
+            for (int m = k + 1; m < slot->superseded_count; m++) {
+                slot->superseded_repls[m - 1] = slot->superseded_repls[m];
+                slot->superseded_codes[m - 1] = slot->superseded_codes[m];
+            }
+            slot->superseded_count--;
+            break;
+        }
+    }
+
     // Ensure repl_im itself is marked optimized and never triggers recursive tiering or patch-site registration
     __atomic_fetch_or((uint8_t *)repl_im + SDV_IM_OFF_FLAGS, SDV_IM_FLAG_OPTIMIZED, __ATOMIC_RELEASE);
     sdvImWritePtr(repl_im, SDV_IM_OFF_OPTIMIZED, NULL);
@@ -790,6 +811,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
         slot->saved_transformed    = sdvImReadI32(orig_im, SDV_IM_OFF_TRANSFORMED);
         slot->saved_code_type      = sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE);
         slot->saved_optimized_flag = (uint8_t)(__atomic_load_n((const uint8_t *)orig_im + SDV_IM_OFF_FLAGS, __ATOMIC_ACQUIRE) & SDV_IM_FLAG_OPTIMIZED);
+        slot->superseded_count     = 0;
         void *existingOpt = sdvImReadPtr(orig_im, SDV_IM_OFF_OPTIMIZED);
         if (existingOpt && existingOpt != orig_im && existingOpt != repl_im) {
             slot->pre_opt_im         = existingOpt;
@@ -799,7 +821,23 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
             slot->pre_opt_saved_code = NULL;
         }
     } else if (slot->cur_repl_im && slot->cur_repl_im != repl_im) {
-        // Multi-mod stacking: forward any cached delegate pointing at the superseded replacement!
+        // Multi-mod stacking: preserve superseded replacement's original code before redirecting it
+        const uint16_t *prevCode = (const uint16_t *)sdvImReadPtr(slot->cur_repl_im, SDV_IM_OFF_CODE);
+        int alreadyTracked = 0;
+        for (int k = 0; k < slot->superseded_count; k++) {
+            if (slot->superseded_repls[k] == slot->cur_repl_im) { alreadyTracked = 1; break; }
+        }
+        if (!alreadyTracked && slot->superseded_count < SDV_MAX_SUPERSEDED_REPLS && prevCode && prevCode != kSdvInterpTierRedirectCode) {
+            slot->superseded_repls[slot->superseded_count] = slot->cur_repl_im;
+            slot->superseded_codes[slot->superseded_count] = prevCode;
+            slot->superseded_count++;
+        }
+        // Forward any cached delegate pointing at previously superseded replacements as well as cur_repl_im
+        for (int k = 0; k < slot->superseded_count; k++) {
+            if (slot->superseded_repls[k] && slot->superseded_repls[k] != repl_im) {
+                sdvRedirectImethodToRepl(slot->superseded_repls[k], repl_im, replStack, replAlloca);
+            }
+        }
         sdvRedirectImethodToRepl(slot->cur_repl_im, repl_im, replStack, replAlloca);
     }
 
@@ -846,6 +884,17 @@ int sdv_harmony_undetour(void *orig_method) {
         SdvInterpDetourSlot *slot = &gInterpDetours[i];
         if (slot->active && slot->orig_method == orig_method && slot->orig_im && slot->saved_code) {
             void *orig_im = slot->orig_im;
+            for (int k = 0; k < slot->superseded_count; k++) {
+                void *supIm = slot->superseded_repls[k];
+                const uint16_t *supCode = slot->superseded_codes[k];
+                if (supIm && supCode) {
+                    sdvImWritePtr(supIm, SDV_IM_OFF_CODE, supCode);
+                    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+                    sdvImWritePtr(supIm, SDV_IM_OFF_OPTIMIZED, NULL);
+                    sdvImWriteI32(supIm, SDV_IM_OFF_ENTRY_COUNT, 0);
+                }
+            }
+            slot->superseded_count = 0;
             if (slot->pre_opt_im && slot->pre_opt_saved_code) {
                 sdvImWritePtr(slot->pre_opt_im, SDV_IM_OFF_CODE, slot->pre_opt_saved_code);
                 __atomic_thread_fence(__ATOMIC_SEQ_CST);

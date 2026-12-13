@@ -1080,9 +1080,12 @@ namespace SDVMobileControls
                     if (_popupCraftPage.heldItem != null && Game1.player != null)
                     {
                         Item rem = Game1.player.addItemToInventory(_popupCraftPage.heldItem);
-                        _popupCraftPage.heldItem = rem;
+                        _popupCraftPage.heldItem = null;
                         if (rem != null)
+                        {
+                            RescueHeldItemToPlayer(rem);
                             break;
+                        }
                     }
                     craftedAny++;
                 }
@@ -1106,15 +1109,20 @@ namespace SDVMobileControls
                     }
                     else
                     {
-                        // Bug #13: Atomic partial-sell with guaranteed try/finally rollback so cur & its modData are NEVER lost!
+                        // Bug #13 + H22d: Atomic partial-sell with guaranteed try/finally rollback; handle stranded locked slots safely!
                         int origStack = cur.Stack;
                         Item partial = cur.getOne();
                         partial.Stack = sellQty;
+                        bool slotUnlocked = IsSlotUnlocked(_popupSrcInv, _popupSrcSlot);
                         bool restoreFull = true;
                         int consumed = 0;
                         try
                         {
-                            SetItemAt(_popupSrcInv, _popupSrcSlot, partial);
+                            if (slotUnlocked)
+                                SetItemAt(_popupSrcInv, _popupSrcSlot, partial);
+                            else if (_popupSrcInv.actualInventory != null && _popupSrcSlot < _popupSrcInv.actualInventory.Count)
+                                _popupSrcInv.actualInventory[_popupSrcSlot] = partial;
+
                             sellShop.receiveLeftClick(_popupUiClickPt.X, _popupUiClickPt.Y, true);
                             Item after = GetItemAt(_popupSrcInv, _popupSrcSlot);
                             if (after == null)
@@ -1138,7 +1146,16 @@ namespace SDVMobileControls
                             if (newStack > 0)
                             {
                                 cur.Stack = newStack;
-                                SetItemAt(_popupSrcInv, _popupSrcSlot, cur);
+                                if (slotUnlocked)
+                                {
+                                    SetItemAt(_popupSrcInv, _popupSrcSlot, cur);
+                                }
+                                else
+                                {
+                                    if (_popupSrcInv.actualInventory != null && _popupSrcSlot < _popupSrcInv.actualInventory.Count)
+                                        _popupSrcInv.actualInventory[_popupSrcSlot] = null;
+                                    RescueHeldItemToPlayer(cur);
+                                }
                             }
                             else
                             {
@@ -2009,6 +2026,8 @@ namespace SDVMobileControls
             }
 
             // Partial stack transfer via native receiveLeftClick with guaranteed try/finally rollback!
+            // C3 fix: Chest.grabItemFromChest calls clearNulls(), shifting srcSlot+1 left into srcSlot!
+            // Never overwrite an unrelated shifted item at srcSlot; instead re-insert srcItem at srcSlot!
             Item partial = srcItem.getOne();
             partial.Stack = moveQty;
             int consumed = 0;
@@ -2043,14 +2062,45 @@ namespace SDVMobileControls
             finally
             {
                 int newStack = restoreFull ? curStack : Math.Max(0, curStack - consumed);
+                Item slotNow = GetItemAt(srcInv, srcSlot);
                 if (newStack > 0)
                 {
                     srcItem.Stack = newStack;
-                    SetItemAt(srcInv, srcSlot, srcItem);
+                    if (slotNow == null || ReferenceEquals(slotNow, partial) || ReferenceEquals(slotNow, srcItem))
+                    {
+                        if (IsSlotUnlocked(srcInv, srcSlot))
+                            SetItemAt(srcInv, srcSlot, srcItem);
+                        else
+                            RescueHeldItemToPlayer(srcItem);
+                    }
+                    else
+                    {
+                        // Chest.clearNulls() shifted srcSlot+1 left into srcSlot! Re-insert srcItem without touching slotNow!
+                        bool reinserted = false;
+                        try
+                        {
+                            if (!fromPlayerToChest && srcInv.actualInventory != null && srcSlot >= 0 && srcSlot <= srcInv.actualInventory.Count)
+                            {
+                                srcInv.actualInventory.Insert(srcSlot, srcItem);
+                                reinserted = true;
+                            }
+                        }
+                        catch { }
+                        if (!reinserted)
+                        {
+                            int rem = AddItemToInventoryMenu(srcInv, srcItem, out _);
+                            if (rem > 0)
+                            {
+                                srcItem.Stack = rem;
+                                RescueHeldItemToPlayer(srcItem);
+                            }
+                        }
+                    }
                 }
                 else
                 {
-                    SetItemAt(srcInv, srcSlot, null);
+                    if (ReferenceEquals(slotNow, partial) || ReferenceEquals(slotNow, srcItem))
+                        SetItemAt(srcInv, srcSlot, null);
                 }
             }
             return true;
@@ -2118,7 +2168,7 @@ namespace SDVMobileControls
                     if (tookAll)
                     {
                         srcItem.Stack = curStack;
-                        if (GetItemAt(srcInv, srcSlot) == null) SetItemAt(srcInv, srcSlot, srcItem);
+                        if (GetItemAt(srcInv, srcSlot) == null && IsSlotUnlocked(srcInv, srcSlot)) SetItemAt(srcInv, srcSlot, srcItem);
                         else RescueHeldItemToPlayer(srcItem);
                     }
                     else
@@ -2136,11 +2186,11 @@ namespace SDVMobileControls
                     grab.heldItem = null;
                     try { returnedItem.onDetachedFromParent(); } catch { }
                     Item slotNow = GetItemAt(srcInv, srcSlot);
-                    if (slotNow == null)
+                    if (slotNow == null && IsSlotUnlocked(srcInv, srcSlot))
                     {
                         SetItemAt(srcInv, srcSlot, returnedItem);
                     }
-                    else if (slotNow.canStackWith(returnedItem))
+                    else if (slotNow != null && slotNow.canStackWith(returnedItem))
                     {
                         int rem = slotNow.addToStack(returnedItem);
                         if (rem > 0)
@@ -2206,7 +2256,11 @@ namespace SDVMobileControls
                     {
                         Item remCopy = moving.getOne();
                         remCopy.Stack = leftover;
-                        SetItemAt(srcInv, srcSlot, remCopy);
+                        // H22d fix: If srcSlot is a locked/stranded slot (>MaxItems), rescue remainder to player instead of silently dropping!
+                        if (IsSlotUnlocked(srcInv, srcSlot))
+                            SetItemAt(srcInv, srcSlot, remCopy);
+                        else
+                            RescueHeldItemToPlayer(remCopy);
                     }
                 }
                 else
@@ -2616,8 +2670,8 @@ namespace SDVMobileControls
                 ? (hasSlider ? 0.78f : 0.62f)
                 : (isShop ? (hasSlider ? 0.68f : 0.48f) : (hasSlider ? 0.58f : 0.40f));
 
-            int pw = (int)Math.Clamp(vpW * wFrac, 380f, vpW * 0.90f);
-            int ph = (int)Math.Clamp(vpH * hFrac, 260f, vpH * 0.90f);
+            int pw = (int)GardenLang.ClampFloat(vpW * wFrac, 380f, vpW * 0.90f);
+            int ph = (int)GardenLang.ClampFloat(vpH * hFrac, 260f, vpH * 0.90f);
             int px = (vpW - pw) / 2;
             int py = (vpH - ph) / 2;
             _popPanel = new Rectangle(px, py, pw, ph);
@@ -2885,7 +2939,8 @@ namespace SDVMobileControls
                 bool hasMoneyCost = _popupUnitPrice > 0;
                 if (hasMoneyCost || !hasTradeCost)
                 {
-                    string unitTag = _popupCurrency == 1 ? "★" : (_popupCurrency == 2 ? "QC" : (_popupCurrency == 4 ? "Qi" : "g"));
+                    bool knownVanillaCur = IsKnownVanillaShopCurrency(_popupCurrency);
+                    string unitTag = _popupCurrency == 1 ? "★" : (_popupCurrency == 2 ? "QC" : (_popupCurrency == 4 ? "Qi" : (knownVanillaCur ? "g" : "")));
                     string priceSub = _popupUnitPrice <= 0
                         ? GardenLang.L($"Free · Qty: {_popupQty * Math.Max(1, _popupBundlePerPurchase)}", $"Miễn phí · SL: {_popupQty * Math.Max(1, _popupBundlePerPurchase)}")
                         : GardenLang.L($"Price: {_popupUnitPrice:N0}{unitTag} × {_popupQty} = {(_popupUnitPrice * (long)_popupQty):N0}{unitTag}", $"Giá: {_popupUnitPrice:N0}{unitTag} × {_popupQty} = {(_popupUnitPrice * (long)_popupQty):N0}{unitTag}");
@@ -2894,7 +2949,7 @@ namespace SDVMobileControls
                     DrawStardewText(sb, priceSub, new Vector2(textX, curY), subInk, fontScale * 0.88f);
                     curY += lineH;
 
-                    if (hasMoneyCost && !hasTradeCost)
+                    if (hasMoneyCost && !hasTradeCost && knownVanillaCur)
                     {
                         int have = ShopMenu.getPlayerCurrencyAmount(Game1.player, _popupCurrency);
                         int coinSz = Math.Max(18, (int)(22f * fontScale));
@@ -3166,7 +3221,7 @@ namespace SDVMobileControls
         private static float MeasureWidth(string text, float scale)
         {
             if (string.IsNullOrEmpty(text) || Game1.smallFont == null) return 0f;
-            try { return Game1.smallFont.MeasureString(text).X * scale; } catch { return text.Length * 12f * scale; }
+            return PixelUi.MeasureSmallFontSafe(text, scale, out _).X;
         }
 
         private float DrawWrappedStardewText(SpriteBatch sb, string text, int x, int y, int maxW, int maxH, Color color, float scale)
@@ -3224,13 +3279,7 @@ namespace SDVMobileControls
 
             if (string.IsNullOrEmpty(text) || Game1.smallFont == null)
                 return;
-            try
-            {
-                Vector2 sz = Game1.smallFont.MeasureString(text) * scale;
-                Vector2 pos = new Vector2(r.X + (r.Width - sz.X) * 0.5f, r.Y + (r.Height - sz.Y) * 0.5f + 2f);
-                Utility.drawTextWithShadow(sb, text, Game1.smallFont, pos, Game1.textColor, scale);
-            }
-            catch { }
+            PixelUi.DrawCenteredSmallFontSafe(sb, null, null, text, r, Game1.textColor, scale, 1);
         }
 
         private void DrawFixedItemTooltipBanner(SpriteBatch sb, Texture2D pixel, Item item, int vpW, int vpH)
@@ -3269,7 +3318,7 @@ namespace SDVMobileControls
                 string statsOut = _tipCachedStats ?? "";
                 string descOut = _tipCachedDesc ?? "";
 
-                int bw = Math.Clamp((int)(vpW * 0.44f), 280, Math.Min(600, vpW - 40));
+                int bw = GardenLang.ClampInt((int)(vpW * 0.44f), 280, Math.Min(600, vpW - 40));
                 int lineH = Math.Max(18, (int)(26f * fScale));
                 int lines = 1 + (string.IsNullOrEmpty(statsOut) ? 0 : 1) + (string.IsNullOrEmpty(descOut) ? 0 : 1);
                 int bh = lines * lineH + px * 8;
@@ -3298,12 +3347,7 @@ namespace SDVMobileControls
 
         private static void DrawStardewText(SpriteBatch sb, string text, Vector2 pos, Color color, float scale)
         {
-            if (string.IsNullOrEmpty(text) || Game1.smallFont == null) return;
-            try
-            {
-                Utility.drawTextWithShadow(sb, text, Game1.smallFont, pos, color, scale);
-            }
-            catch { }
+            PixelUi.DrawSmallFontSafe(sb, text, pos, color, scale);
         }
 
         private static bool TryGetInventoryPanelRect(InventoryMenu inv, out Rectangle bounds)
