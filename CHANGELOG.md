@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.10] — 2026-12-13
+
+- **Fixed Load & Sleep Save Failure with SpaceCore (`0% JIT` + Harmony)**: Updated `sdv_harmony_allow_field` and `sdvWidenSingleMonoMethodFlags` in `ModGarden/HarmonyEngine.m` to widen `Family (4) → FamORAssem (5)` (`protected internal`) and `FamANDAssem (2) → Assembly (3)` (`internal`) instead of `Public (6)`. Keeps `IsPublic == false` so `XmlSerializer` never reflects non-`[XmlIgnore]` `protected` members (such as `StardewValley.NPC.extraDialogueMessageToAddThisMorning`), resolving `XmlConstructorInaccessible`, empty Load screen ("No Saved Games Found"), and infinite "Saving..." hangs while retaining full `[IgnoresAccessChecksTo]` access for `DMDASM` wrappers.
+- **Cleaner Console Log Filtering**: Reworded the LAN/Co-op `ManagedLz4NetCompression` `INFO` log to remove the `DllNotFoundException` substring so the Console Err/Warn filter no longer flags it as a false-positive red error.
+
+---
+
 ## [3.0.9] — 2026-12-13
 
 - **Critical Gameplay, UI & Inventory Fixes**: Fixed first-launch `SDVLanguageWelcomeViewController` softlock, permanent furniture deletion on remote placement/pickup (`Stack == 0`), `Chest.clearNulls()` neighbor item overwrite in Better Chests / Expanded Storage, 6 arcade minigames per-frame touch reset, `VirtualGamepad` (`mode = 0`) touch deadlock, QuickLoad machine/Hopper catch-up, Hold-to-Walk tool guard, Edit Layout pinch tracking, Shift/Ctrl menu chord touches, Golden Coconut `GeodeMenu` stuck stack, and stuck external mouse buttons.

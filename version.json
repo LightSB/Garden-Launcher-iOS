@@ -1,32 +1,29 @@
 {
-  "version": "3.0.9",
-  "build": 30009,
-  "min_ipa_build": 30009,
+  "version": "3.0.10",
+  "build": 30010,
+  "min_ipa_build": 30010,
   "date": "2026-12-13",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.9",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.9/Garden-Launcher-3.0.9-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.9/Garden-Launcher-3.0.9-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.9/Garden-Launcher-3.0.9-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.9/Garden-Launcher-3.0.9-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.9/Garden-Launcher-3.0.9-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.10",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Deep 57-Bug Stability Sweep: Fixed first-launch language modal softlock, permanent furniture deletion on pickup, Chest.clearNulls() neighbor item overwrite (Better Chests / Expanded Storage), and 6 arcade minigames touch reset.",
-    "Audio, Harmony & Mod Compatibility: Protected active BGM from Ogg LRU eviction, switched lazy Ogg registry to ConditionalWeakTable, fixed Respect Mute Switch (-50) & Siri/call interruption watchdog conflicts, fixed dead EnsureHarmonyPatched/Logger guards, and upgraded SanitizeMonoCompatIL for chained float expressions.",
-    "ARM64 JIT & Launcher Hardening: Eliminated TLS calls in SIGBUS/SIGSEGV handler (0 TLVP_LOAD), fixed overlapping Mode 4/5 memmove & seqlock races, fixed StikDebug universal.js vCont;S & TXM detection, made SaveSlots atomic with rollback, and modularized MobileControlsEngine & JIT sources."
+    "Fixed Load & Sleep Save Failure with SpaceCore on 0% JIT: Widened protected fields and methods to FamORAssem (5) / Assembly (3) instead of Public (6) in HarmonyEngine.m so XmlSerializer no longer reflects non-[XmlIgnore] protected fields (such as NPC.extraDialogueMessageToAddThisMorning), fixing both empty Load screen ('No Saved Games Found') and infinite 'Saving...' hangs.",
+    "Cleaner Console Log Filtering: Removed the 'DllNotFoundException' keyword from the LAN/Co-op LZ4 INFO log so the Console Err/Warn filter no longer flags it in red."
   ],
   "summary_en": [
-    "Deep 57-Bug Stability Sweep: Fixed first-launch language modal softlock, permanent furniture deletion on pickup, Chest.clearNulls() neighbor item overwrite (Better Chests / Expanded Storage), and 6 arcade minigames touch reset.",
-    "Audio, Harmony & Mod Compatibility: Protected active BGM from Ogg LRU eviction, switched lazy Ogg registry to ConditionalWeakTable, fixed Respect Mute Switch (-50) & Siri/call interruption watchdog conflicts, fixed dead EnsureHarmonyPatched/Logger guards, and upgraded SanitizeMonoCompatIL for chained float expressions.",
-    "ARM64 JIT & Launcher Hardening: Eliminated TLS calls in SIGBUS/SIGSEGV handler (0 TLVP_LOAD), fixed overlapping Mode 4/5 memmove & seqlock races, fixed StikDebug universal.js vCont;S & TXM detection, made SaveSlots atomic with rollback, and modularized MobileControlsEngine & JIT sources."
+    "Fixed Load & Sleep Save Failure with SpaceCore on 0% JIT: Widened protected fields and methods to FamORAssem (5) / Assembly (3) instead of Public (6) in HarmonyEngine.m so XmlSerializer no longer reflects non-[XmlIgnore] protected fields (such as NPC.extraDialogueMessageToAddThisMorning), fixing both empty Load screen ('No Saved Games Found') and infinite 'Saving...' hangs.",
+    "Cleaner Console Log Filtering: Removed the 'DllNotFoundException' keyword from the LAN/Co-op LZ4 INFO log so the Console Err/Warn filter no longer flags it in red."
   ],
   "summary_vi": [
-    "Quét sâu & vá 57 lỗi toàn diện: Sửa softlock màn hình chọn ngôn ngữ lần đầu, mất vĩnh viễn đồ nội thất khi nhặt, lỗi ghi đè mất đồ ô kế bên trong rương mod (Better Chests / Expanded Storage), và lỗi reset cảm ứng ở 6 Arcade Minigame.",
-    "Âm thanh, Harmony & Tương thích Mod: Bảo vệ nhạc nền đang phát khỏi xả LRU, chuyển bảng .ogg sang ConditionalWeakTable chống rò RAM, sửa Respect Mute Switch (-50) & xung đột Siri/cuộc gọi, vá guard EnsureHarmonyPatched & nâng cấp SanitizeMonoCompatIL cho biểu thức float.",
-    "Gia cố ARM64 JIT & Launcher: Rút sạch TLS khỏi signal handler (0 TLVP_LOAD), sửa memmove chồng lấn Mode 4/5 & seqlock, sửa universal.js (vCont;S) & nhận diện TXM iOS 26/27, ghi SaveSlot atomic có rollback, và tách gọn mã nguồn MobileControlsEngine / scripts/jit/."
+    "Sửa triệt để lỗi không hiện/không load save & treo 'Đang lưu...' khi dùng SpaceCore trên bản 0% JIT: Giữ các trường và hàm protected ở mức FamORAssem (5) / Assembly (3) thay vì Public (6) trong HarmonyEngine.m để XmlSerializer không quét nhầm trường protected (như NPC.extraDialogueMessageToAddThisMorning), chấm dứt lỗi XmlConstructorInaccessible.",
+    "Lọc Console sạch hơn: Sửa câu log INFO của nén mạng LAN LZ4 (bỏ chữ DllNotFoundException) để bộ lọc Err/Warn không báo đỏ nhầm."
   ]
 }

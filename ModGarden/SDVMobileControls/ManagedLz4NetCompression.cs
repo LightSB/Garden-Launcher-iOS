@@ -58,7 +58,7 @@ namespace SDVMobileControls
                             var codec = new ManagedLz4NetCompression();
                             fNet.SetValue(null, codec);
                             _installed = true;
-                            monitor?.Log("[LAN/Co-op] Installed pure-managed LZ4NetCompression on Program.netCompression (fixes liblwjgl_lz4 DllNotFoundException on iOS).", LogLevel.Info);
+                            monitor?.Log("[LAN/Co-op] Installed pure-managed LZ4NetCompression on Program.netCompression (native liblwjgl_lz4 bypass active on iOS).", LogLevel.Info);
                         }
                         else
                         {
