@@ -4280,6 +4280,19 @@ namespace PatchHarmonyV3
                 }
             }
 
+            // Keep the reflection wrapper, inner exception and stack in this warning.
+            var launch = ghType.Methods.First(m => m.Name == "Launch" && m.HasBody);
+            var initWarning = launch.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr &&
+                (string)i.Operand == "[GameHost] InitializeBeforeFirstAssetLoaded invocation warning: ");
+            var exceptionLoad = initWarning.Next;
+            var messageCall = exceptionLoad?.Next;
+            if (exceptionLoad?.Operand is not VariableDefinition warningException || warningException.Index != 55 ||
+                warningException.VariableType.FullName != "System.Exception" ||
+                messageCall?.OpCode != OpCodes.Callvirt || messageCall.Operand is not MethodReference messageGetter ||
+                messageGetter.DeclaringType.FullName != "System.Exception" || messageGetter.Name != "get_Message")
+                throw new Exception("Unexpected GameHost.Launch initialization warning IL (expected V_55 Exception.get_Message)");
+            messageCall.Operand = new MethodReference("ToString", mod.TypeSystem.String, mod.TypeSystem.Object) { HasThis = true };
+
             // 4b. Replace embedded 0Harmony.dll + SDViOSTouchControls.dll resources
             bool repHarmony = false, repTouch = false;
             for (int i = 0; i < res.Count; i++)
@@ -5695,9 +5708,234 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Ret);
             }
 
+            PatchMonoGameCompatibility(mod);
             asm.Write(outMg);
             Console.WriteLine("  - Wired Lazy OggStreamSoundEffect (6-track LRU + StopPooledInstances) + PlatformPlay@IL_0000 + FromStream(OggS/RIFF) -> native stb_vorbis.");
             Console.WriteLine($"  [OK] Wrote {outMg} ({new FileInfo(outMg).Length} B)");
+        }
+
+        private static void ExpandShortBranches(MethodDefinition method)
+        {
+            foreach (var ins in method.Body.Instructions)
+                ins.OpCode = ins.OpCode.Code switch
+                {
+                    Code.Br_S => OpCodes.Br, Code.Brfalse_S => OpCodes.Brfalse, Code.Brtrue_S => OpCodes.Brtrue,
+                    Code.Beq_S => OpCodes.Beq, Code.Bge_S => OpCodes.Bge, Code.Bgt_S => OpCodes.Bgt,
+                    Code.Ble_S => OpCodes.Ble, Code.Blt_S => OpCodes.Blt, Code.Bne_Un_S => OpCodes.Bne_Un,
+                    Code.Bge_Un_S => OpCodes.Bge_Un, Code.Bgt_Un_S => OpCodes.Bgt_Un,
+                    Code.Ble_Un_S => OpCodes.Ble_Un, Code.Blt_Un_S => OpCodes.Blt_Un,
+                    Code.Leave_S => OpCodes.Leave, _ => ins.OpCode
+                };
+        }
+
+        private static void PatchMonoGameCompatibility(ModuleDefinition mod)
+        {
+            var effect = mod.GetType("Microsoft.Xna.Framework.Graphics.Effect");
+            var version = effect.Fields.Single(f => f.Name == "CurrentMgfxVersion");
+            var readCount = effect.Methods.Single(m => m.Name == "ReadMgfxCount");
+            var readByte = (MethodReference)readCount.Body.Instructions.Single(i =>
+                i.Operand is MethodReference mr && mr.Name == "ReadByte").Operand;
+            var readInt32 = (MethodReference)readCount.Body.Instructions.Single(i =>
+                i.Operand is MethodReference mr && mr.Name == "ReadInt32").Operand;
+            var ioScope = readByte.DeclaringType.Scope;
+            var invalidData = new TypeReference("System.IO", "InvalidDataException", mod, ioScope, false);
+            var invalidCtor = new MethodReference(".ctor", mod.TypeSystem.Void, invalidData) { HasThis = true };
+            invalidCtor.Parameters.Add(new ParameterDefinition(mod.TypeSystem.String));
+            // A separate last TypeDef keeps every existing MethodDef RID unchanged.
+            var helper = mod.GetType("Microsoft.Xna.Framework.Graphics.GardenMgfxHelper");
+            bool newHelper = helper == null;
+            helper ??= new TypeDefinition("Microsoft.Xna.Framework.Graphics", "GardenMgfxHelper",
+                TypeAttributes.NotPublic | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+                mod.TypeSystem.Object);
+            var paramCount = newHelper ? new MethodDefinition("ReadMgfxParamCount",
+                MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Int32) :
+                helper.Methods.Single(m => m.Name == "ReadMgfxParamCount");
+            if (newHelper) paramCount.Parameters.Add(new ParameterDefinition("reader", ParameterAttributes.None, readByte.DeclaringType));
+            paramCount.Body.Instructions.Clear();
+            paramCount.Body.Variables.Clear();
+            paramCount.Body.ExceptionHandlers.Clear();
+            paramCount.Body.InitLocals = true;
+            // Int64 prevents malformed fifth-byte payload bits wrapping into an in-bounds Int32.
+            var count = new VariableDefinition(mod.TypeSystem.Int64);
+            var shift = new VariableDefinition(mod.TypeSystem.Int32);
+            var value = new VariableDefinition(mod.TypeSystem.Int32);
+            paramCount.Body.Variables.Add(count);
+            paramCount.Body.Variables.Add(shift);
+            paramCount.Body.Variables.Add(value);
+            var il = paramCount.Body.GetILProcessor();
+            var legacy = il.Create(OpCodes.Ldarg_0);
+            var modern = il.Create(OpCodes.Ldarg_0);
+            var loop = il.Create(OpCodes.Ldloc, shift);
+            var badEncoding = il.Create(OpCodes.Ldstr, "Bad MGFX9 7-bit count");
+            var bounds = il.Create(OpCodes.Ldloc, count);
+            var badBounds = il.Create(OpCodes.Ldstr, "MGFX9 param count out of bounds");
+            il.Emit(OpCodes.Ldsfld, version);
+            il.Emit(OpCodes.Ldc_I4, 9);
+            il.Emit(OpCodes.Blt, legacy);
+            il.Emit(OpCodes.Ldsfld, version);
+            il.Emit(OpCodes.Ldc_I4, 9);
+            il.Emit(OpCodes.Bgt, modern);
+            il.Append(loop);
+            il.Emit(OpCodes.Ldc_I4, 35);
+            il.Emit(OpCodes.Bge, badEncoding);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Callvirt, readByte);
+            il.Emit(OpCodes.Stloc, value);
+            il.Emit(OpCodes.Ldloc, count);
+            il.Emit(OpCodes.Ldloc, value);
+            il.Emit(OpCodes.Ldc_I4, 127);
+            il.Emit(OpCodes.And);
+            il.Emit(OpCodes.Conv_I8);
+            il.Emit(OpCodes.Ldloc, shift);
+            il.Emit(OpCodes.Shl);
+            il.Emit(OpCodes.Or);
+            il.Emit(OpCodes.Stloc, count);
+            il.Emit(OpCodes.Ldloc, value);
+            il.Emit(OpCodes.Ldc_I4, 128);
+            il.Emit(OpCodes.And);
+            il.Emit(OpCodes.Brfalse, bounds);
+            il.Emit(OpCodes.Ldloc, shift);
+            il.Emit(OpCodes.Ldc_I4_7);
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Stloc, shift);
+            il.Emit(OpCodes.Br, loop);
+            il.Append(bounds);
+            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Conv_I8);
+            il.Emit(OpCodes.Blt, badBounds);
+            il.Emit(OpCodes.Ldloc, count);
+            il.Emit(OpCodes.Ldc_I4, 4096);
+            il.Emit(OpCodes.Conv_I8);
+            il.Emit(OpCodes.Bgt, badBounds);
+            il.Emit(OpCodes.Ldloc, count);
+            il.Emit(OpCodes.Conv_I4);
+            il.Emit(OpCodes.Ret);
+            il.Append(badEncoding);
+            il.Emit(OpCodes.Newobj, invalidCtor);
+            il.Emit(OpCodes.Throw);
+            il.Append(badBounds);
+            il.Emit(OpCodes.Newobj, invalidCtor);
+            il.Emit(OpCodes.Throw);
+            il.Append(legacy);
+            il.Emit(OpCodes.Callvirt, readByte);
+            il.Emit(OpCodes.Ret);
+            il.Append(modern);
+            il.Emit(OpCodes.Callvirt, readInt32);
+            il.Emit(OpCodes.Ret);
+            if (newHelper)
+            {
+                helper.Methods.Add(paramCount);
+                mod.Types.Add(helper);
+            }
+            var parameters = effect.Methods.Single(m => m.Name == "ReadParameters");
+            var countCall = parameters.Body.Instructions.Single(i =>
+                i.Operand is MethodReference mr && (mr.Name == "ReadMgfxCount" || mr.Name == "ReadMgfxParamCount"));
+            countCall.OpCode = OpCodes.Call;
+            countCall.Operand = paramCount;
+
+            // 0x06001086 stays in place; only 255 is a missing shader sentinel.
+            var shaderIndex = effect.Methods.Single(m => m.Name == "ReadMgfxShaderIndex");
+            shaderIndex.Body.Instructions.Clear();
+            shaderIndex.Body.Variables.Clear();
+            shaderIndex.Body.ExceptionHandlers.Clear();
+            il = shaderIndex.Body.GetILProcessor();
+            modern = il.Create(OpCodes.Ldarg_0);
+            var indexReturn = il.Create(OpCodes.Ret);
+            il.Emit(OpCodes.Ldsfld, version);
+            il.Emit(OpCodes.Ldc_I4, 10);
+            il.Emit(OpCodes.Bge, modern);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Callvirt, readByte);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Ldc_I4, 255);
+            il.Emit(OpCodes.Bne_Un, indexReturn);
+            il.Emit(OpCodes.Pop);
+            il.Emit(OpCodes.Ldc_I4_M1);
+            il.Append(indexReturn);
+            il.Append(modern);
+            il.Emit(OpCodes.Callvirt, readInt32);
+            il.Emit(OpCodes.Ret);
+
+            PatchMonoGameGlslAndAudio(mod);
+            Console.WriteLine("  - Patched MGFX9 parameter LEB128, unsigned shader indices, gradient GLSL and XACT null guards in-place.");
+        }
+
+        private static void PatchMonoGameGlslAndAudio(ModuleDefinition mod)
+        {
+            var glsl = mod.GetType("Microsoft.Xna.Framework.Graphics.Shader").Methods.Single(m => m.Name == "PatchGlslForIosEs");
+            ExpandShortBranches(glsl);
+            var il = glsl.Body.GetILProcessor();
+            if (!glsl.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "texture2DGrad("))
+            {
+                var lodReplacement = glsl.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "texture2DLod(");
+                var replace = (MethodReference)lodReplacement.Next.Next.Operand;
+                var afterReplace = lodReplacement.Next.Next.Next.Next;
+                foreach (var ins in new[] { il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldstr, "texture2DGrad("),
+                    il.Create(OpCodes.Ldstr, "texture2DGradEXT("), il.Create(OpCodes.Callvirt, replace),
+                    il.Create(OpCodes.Starg, glsl.Parameters[0]) }) il.InsertBefore(afterReplace, ins);
+                var lodUse = glsl.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "texture2DLodEXT(" &&
+                    i.Next?.Operand is MethodReference mr && mr.Name == "Contains");
+                var contains = (MethodReference)lodUse.Next.Operand;
+                var skipExtension = lodUse.Next.Next;
+                var precision = (Instruction)skipExtension.Operand;
+                var addExtension = skipExtension.Next;
+                skipExtension.OpCode = OpCodes.Brtrue;
+                skipExtension.Operand = addExtension;
+                foreach (var ins in new[] { il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldstr, "texture2DGradEXT("),
+                    il.Create(OpCodes.Callvirt, contains), il.Create(OpCodes.Brfalse, precision) }) il.InsertBefore(addExtension, ins);
+            }
+
+            var sound = mod.GetType("Microsoft.Xna.Framework.Audio.XactSound");
+            var category = mod.GetType("Microsoft.Xna.Framework.Audio.AudioCategory");
+            var update = sound.Methods.Single(m => m.Name == "UpdateState");
+            ExpandShortBranches(update);
+            il = update.Body.GetILProcessor();
+            // Regenerated v7 inputs already have the equivalent null checks from patch_perf_v7.ps1.
+            if (!update.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldfld &&
+                i.Operand is FieldReference f && f.Name == "_volume" && f.DeclaringType.FullName == category.FullName &&
+                (i.Next?.OpCode == OpCodes.Brfalse || i.Next?.OpCode == OpCodes.Brfalse_S)))
+            {
+                var cats = update.Body.Variables.Single(v => v.VariableType.FullName == category.FullName + "[]");
+                var cat = new VariableDefinition(category);
+                update.Body.Variables.Add(cat);
+                update.Body.InitLocals = true;
+                var categoryId = sound.Fields.Single(f => f.Name == "_categoryID");
+                var volume = category.Fields.Single(f => f.Name == "_volume");
+                var bodyStart = update.Body.Instructions.Single(i => i.OpCode == OpCodes.Stfld &&
+                    i.Operand is FieldReference f && f.Name == "_cueVolume").Previous.Previous;
+                var end = update.Body.Instructions.Last();
+                var categoryCheck = il.Create(OpCodes.Ldloc, cats);
+                // The existing in-range branch must also execute the new null checks.
+                foreach (var ins in update.Body.Instructions)
+                    if (ins.Operand == bodyStart) ins.Operand = categoryCheck;
+                foreach (var ins in new[] { categoryCheck, il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, categoryId),
+                    il.Create(OpCodes.Ldelem_Ref), il.Create(OpCodes.Stloc, cat), il.Create(OpCodes.Ldloc, cat),
+                    il.Create(OpCodes.Brfalse, end), il.Create(OpCodes.Ldloc, cat), il.Create(OpCodes.Ldfld, volume),
+                    il.Create(OpCodes.Brfalse, end), il.Create(OpCodes.Ldloc, cat), il.Create(OpCodes.Ldfld, volume),
+                    il.Create(OpCodes.Ldlen), il.Create(OpCodes.Brfalse, end) }) il.InsertBefore(bodyStart, ins);
+                var clipsLoad = update.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldfld &&
+                    i.Operand is FieldReference f && f.Name == "_soundClips");
+                var clips = update.Body.Variables.Single(v => v.VariableType.FullName == "Microsoft.Xna.Framework.Audio.XactClip[]");
+                var afterClipsStore = clipsLoad.Next.Next;
+                il.InsertBefore(afterClipsStore, il.Create(OpCodes.Ldloc, clips));
+                il.InsertBefore(afterClipsStore, il.Create(OpCodes.Brfalse, end));
+                var clipCall = update.Body.Instructions.Single(i => i.Operand is MethodReference mr &&
+                    mr.DeclaringType.Name == "XactClip" && mr.Name == "UpdateState");
+                var clipElement = clipsLoad;
+                while (clipElement.OpCode != OpCodes.Ldelem_Ref) clipElement = clipElement.Next;
+                var clipArgs = clipElement.Next;
+                foreach (var ins in new[] { il.Create(OpCodes.Dup), il.Create(OpCodes.Brtrue, clipArgs),
+                    il.Create(OpCodes.Pop), il.Create(OpCodes.Br, clipCall.Next) }) il.InsertBefore(clipArgs, ins);
+            }
+            foreach (var ins in update.Body.Instructions)
+                if (ins.OpCode == OpCodes.Ldelema && ins.Operand is TypeReference tr && tr.FullName == category.FullName)
+                { ins.OpCode = OpCodes.Ldelem_Ref; ins.Operand = null; }
+            var play = sound.Methods.Single(m => m.Name == "Play");
+            foreach (var ins in play.Body.Instructions)
+                if ((ins.OpCode == OpCodes.Ldloca || ins.OpCode == OpCodes.Ldloca_S) &&
+                    ins.Next?.Operand is MethodReference mr && mr.DeclaringType.FullName == category.FullName)
+                { ins.OpCode = OpCodes.Ldloc; ins.Next.OpCode = OpCodes.Callvirt; }
+            ExpandShortBranches(play);
         }
 
         private static void ReplaceWithRet(MethodDefinition m)
@@ -5790,6 +6028,56 @@ namespace PatchHarmonyV3
                     string.Join("\n  - ", violations.Take(10)));
             }
             Console.WriteLine($"  [OK] Mono visibility parity verified (0 violations) in {label}!");
+        }
+
+        private static void VerifyExistingTokens(ModuleDefinition source, ModuleDefinition patched)
+        {
+            // Nested MethodDefs also participate in the static registrar's RID layout.
+            var types = patched.GetTypes().ToDictionary(t => t.FullName);
+            foreach (var original in source.GetTypes())
+            {
+                if (!types.TryGetValue(original.FullName, out var current) || original.MetadataToken != current.MetadataToken ||
+                    original.Methods.Count != current.Methods.Count || original.Fields.Count != current.Fields.Count)
+                    throw new Exception($"FAIL: Existing metadata layout changed on {original.FullName}!");
+                for (int i = 0; i < original.Methods.Count; i++)
+                    if (original.Methods[i].FullName != current.Methods[i].FullName || original.Methods[i].MetadataToken != current.Methods[i].MetadataToken)
+                        throw new Exception($"FAIL: Existing MethodDef changed: {original.Methods[i].FullName}!");
+                for (int i = 0; i < original.Fields.Count; i++)
+                    if (original.Fields[i].FullName != current.Fields[i].FullName || original.Fields[i].MetadataToken != current.Fields[i].MetadataToken)
+                        throw new Exception($"FAIL: Existing FieldDef changed: {original.Fields[i].FullName}!");
+            }
+        }
+
+        private static void VerifyMonoGameCompatibility(ModuleDefinition mod, ModuleDefinition source)
+        {
+            var helper = mod.GetType("Microsoft.Xna.Framework.Graphics.GardenMgfxHelper")
+                ?? throw new Exception("FAIL: Missing GardenMgfxHelper!");
+            if ((!source.GetTypes().Any(t => t.FullName == helper.FullName) && mod.Types.Last() != helper) ||
+                !helper.IsAbstract || !helper.IsSealed)
+                throw new Exception("FAIL: New GardenMgfxHelper must be a static type appended last!");
+            var count = helper.Methods.Single(m => m.Name == "ReadMgfxParamCount");
+            var effect = mod.GetType("Microsoft.Xna.Framework.Graphics.Effect");
+            if (!effect.Methods.Single(m => m.Name == "ReadParameters").Body.Instructions.Any(i =>
+                i.OpCode == OpCodes.Call && i.Operand is MethodReference mr && mr.FullName == count.FullName))
+                throw new Exception("FAIL: Effect.ReadParameters does not call GardenMgfxHelper.ReadMgfxParamCount!");
+            if (effect.Methods.Single(m => m.Name == "ReadMgfxShaderIndex").Body.Instructions.Any(i => i.OpCode == OpCodes.Conv_I1))
+                throw new Exception("FAIL: Effect.ReadMgfxShaderIndex still sign-extends shader indices!");
+            var sound = mod.GetType("Microsoft.Xna.Framework.Audio.XactSound");
+            const string category = "Microsoft.Xna.Framework.Audio.AudioCategory";
+            if (sound.Methods.Single(m => m.Name == "UpdateState").Body.Instructions.Any(i =>
+                i.OpCode == OpCodes.Ldelema && i.Operand is TypeReference tr && tr.FullName == category))
+                throw new Exception("FAIL: XactSound.UpdateState still uses ldelema AudioCategory!");
+            if (sound.Methods.Single(m => m.Name == "Play").Body.Instructions.Any(i =>
+                (i.OpCode == OpCodes.Ldloca || i.OpCode == OpCodes.Ldloca_S) &&
+                i.Next?.Operand is MethodReference mr && mr.DeclaringType.FullName == category))
+                throw new Exception("FAIL: XactSound.Play still passes a local address to AudioCategory!");
+            var device = mod.GetType("Microsoft.Xna.Framework.Graphics.GraphicsDevice");
+            foreach (var name in new[] { "PlatformApplyDefaultRenderTarget", "PlatformApplyRenderTargets", "set_Viewport" })
+                if (!device.Methods.Single(m => m.Name == name).Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld &&
+                    i.Operand is FieldReference f && f.Name == "_vertexShaderDirty" &&
+                    (i.Previous?.OpCode == OpCodes.Ldc_I4_1 ||
+                     (i.Previous?.OpCode == OpCodes.Ldc_I4 && (int)i.Previous.Operand == 1))))
+                    throw new Exception($"FAIL: GraphicsDevice.{name} does not invalidate posFixup via _vertexShaderDirty!");
         }
 
         private static void VerifyAll(string mmPath, string hPath, string tPath, string hostPath, string srcHostPath, string mgPath, string srcMgPath, params string[] searchDirs)
@@ -5903,6 +6191,13 @@ namespace PatchHarmonyV3
             using (var srcHost = AssemblyDefinition.ReadAssembly(srcHostPath, MakeRp()))
             using (var host = AssemblyDefinition.ReadAssembly(hostPath, MakeRp()))
             {
+                VerifyExistingTokens(srcHost.MainModule, host.MainModule);
+                var launchWarning = host.MainModule.GetTypes().SelectMany(t => t.Methods)
+                    .Single(m => m.Name == "Launch" && m.HasBody).Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr &&
+                        (string)i.Operand == "[GameHost] InitializeBeforeFirstAssetLoaded invocation warning: ");
+                if (launchWarning.Next?.Next?.Operand is not MethodReference warningCall ||
+                    warningCall.DeclaringType.FullName != "System.Object" || warningCall.Name != "ToString")
+                    throw new Exception("FAIL: GameHost.Launch initialization warning must log the full exception!");
                 var safePlat = host.MainModule.Types.First(t => t.Name == "SafeDetourRuntimePlatform");
                 var gn = safePlat.Methods.First(m => m.Name == "GetNativeStart");
                 if (!gn.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("RuntimeMethodHandle::get_Value") == true))
@@ -5965,6 +6260,8 @@ namespace PatchHarmonyV3
             using (var srcMg = AssemblyDefinition.ReadAssembly(srcMgPath, MakeRp()))
             using (var mg = AssemblyDefinition.ReadAssembly(mgPath, MakeRp()))
             {
+                VerifyExistingTokens(srcMg.MainModule, mg.MainModule);
+                VerifyMonoGameCompatibility(mg.MainModule, srcMg.MainModule);
                 var ogg = mg.MainModule.GetType("Microsoft.Xna.Framework.Audio.OggStreamSoundEffect");
                 var oggCtor = ogg.Methods.First(m => m.Name == ".ctor");
                 if (!oggCtor.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenOggDecoder::RegisterLazy") == true))

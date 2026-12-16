@@ -538,11 +538,12 @@ static long long sdvNextRev(void) {
                 e.keyId = pts[0].integerValue;
                 e.label = pts[1].length ? pts[1] : @"KEY";
                 e.keyCode = pts[2].integerValue;
-                e.x = sdvClampf(pts[3].floatValue, 0.0f, 0.95f);
-                e.y = sdvClampf(pts[4].floatValue, 0.0f, 0.92f);
-                e.w = sdvClampf(pts[5].floatValue, 0.025f, 0.35f);
-                e.h = sdvClampf(pts[6].floatValue, 0.045f, 0.45f);
-                e.shape = (pts.count >= 8) ? MAX(0, MIN(2, pts[7].integerValue)) : 0;
+                NSInteger shape = (pts.count >= 8) ? MAX(0, MIN(2, pts[7].integerValue)) : 0;
+                e.x = sdvClampf(pts[3].floatValue, 0.0f, 1.0f);
+                e.y = sdvClampf(pts[4].floatValue, 0.0f, 1.0f);
+                e.w = sdvClampf(pts[5].floatValue, (shape == 0) ? 0.001f : 0.025f, 0.35f);
+                e.h = sdvClampf(pts[6].floatValue, (shape == 0) ? 0.001f : 0.045f, 0.45f);
+                e.shape = shape;
                 [c.customKeys addObject:e];
             }
         }
@@ -559,26 +560,55 @@ static long long sdvNextRev(void) {
     for (SDVCustomKeyEntry *e in self.customKeys) {
         if (e.keyId >= nextId) nextId = e.keyId + 1;
     }
+    CGSize screenSize = UIScreen.mainScreen.bounds.size;
+    float shortSide = MIN(screenSize.width, screenSize.height);
+    float aspect = shortSide > 0.0f ? MAX(screenSize.width, screenSize.height) / shortSide : 16.0f / 9.0f;
+    if (!isfinite(aspect) || aspect < 1.0f) aspect = 16.0f / 9.0f;
+    float defH = 0.056f;
+    float defW = sdvClampf((0.056f * 1.85f) / aspect, 0.032f, 0.110f);
+    float sc = sdvClampf(self.pcKeySyncHud ? self.hudScale : self.pcKeyScale, 0.65f, 1.50f);
+    CGSize nativeSize = UIScreen.mainScreen.nativeBounds.size;
+    float vpH = MIN(nativeSize.width, nativeSize.height);
+    if (!isfinite(vpH) || vpH <= 0.0f) vpH = 1080.0f;
+    float vpW = vpH * aspect;
+    // Mirror rendered, center-scaled bounds, including square/circle keys and pixel minima.
+    CGRect (^keyRect)(float, float, float, float, NSInteger) = ^CGRect(float x, float y, float w, float h, NSInteger shape) {
+        BOOL square = (shape == 1 || shape == 2);
+        float baseH = MAX(36.0f, square ? h * vpH : roundf(h * vpH));
+        float baseW = square ? baseH : MAX(36.0f, roundf(w * vpW));
+        float rh = MAX(square ? 32.0f : 30.0f, roundf(baseH * sc));
+        float rw = square ? rh : MAX(30.0f, roundf(baseW * sc));
+        float rx = roundf(x * vpW + baseW * 0.5f) - floorf(rw * 0.5f);
+        float ry = roundf(y * vpH + baseH * 0.5f) - floorf(rh * 0.5f);
+        return CGRectMake(sdvClampf(rx, 2.0f, MAX(2.0f, vpW - rw - 2.0f)),
+                          sdvClampf(ry, 2.0f, MAX(2.0f, vpH - rh - 2.0f)), rw, rh);
+    };
+    float stepX = MAX(30.0f / vpW, MAX(36.0f / vpW, defW) * sc) + 0.012f;
+    float stepY = MAX(30.0f / vpH, MAX(36.0f / vpH, defH) * sc) + 0.012f;
     float candX = 0.56f;
     float candY = 0.16f;
-    for (NSInteger slot = 0; slot < 16; slot++) {
-        NSInteger col = slot % 4;
-        NSInteger row = slot / 4;
-        float cx = sdvClampf(0.56f + col * 0.085f, 0.05f, 0.90f);
-        float cy = sdvClampf(0.16f + row * 0.135f, 0.08f, 0.84f);
-        BOOL overlap = NO;
-        for (SDVCustomKeyEntry *ex in self.customKeys) {
-            if (fabsf(ex.x - cx) < 0.045f && fabsf(ex.y - cy) < 0.065f) {
-                overlap = YES;
-                break;
+    BOOL found = NO;
+    for (NSInteger pass = 0; pass < 2 && !found; pass++) {
+        for (float cy = pass == 0 ? 0.16f : 0.08f; cy <= MIN(0.92f, 1.0f - defH) && !found; cy += stepY) {
+            for (float cx = pass == 0 ? 0.56f : 0.05f; cx <= MIN(0.95f, 1.0f - defW); cx += stepX) {
+                CGRect candidate = keyRect(cx, cy, defW, defH, 0);
+                BOOL overlap = NO;
+                for (SDVCustomKeyEntry *ex in self.customKeys) {
+                    if (CGRectIntersectsRect(candidate, keyRect(ex.x, ex.y, ex.w, ex.h, ex.shape))) {
+                        overlap = YES;
+                        break;
+                    }
+                }
+                if (!overlap) {
+                    candX = cx;
+                    candY = cy;
+                    found = YES;
+                    break;
+                }
             }
         }
-        if (!overlap) {
-            candX = cx;
-            candY = cy;
-            break;
-        }
     }
+    if (!found) return nil;
     NSString *clean = [[label stringByReplacingOccurrencesOfString:@"|" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].uppercaseString;
     if (!clean.length) clean = @"KEY";
     if (clean.length > 6) clean = [clean substringToIndex:6];
@@ -589,8 +619,8 @@ static long long sdvNextRev(void) {
     e.keyCode = keyCode;
     e.x = candX;
     e.y = candY;
-    e.w = 0.068f;
-    e.h = 0.105f;
+    e.w = defW;
+    e.h = defH;
     [self.customKeys addObject:e];
     return e;
 }

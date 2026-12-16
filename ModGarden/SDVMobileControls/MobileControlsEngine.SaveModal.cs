@@ -29,6 +29,7 @@ namespace SDVMobileControls
             _gamepadHideHud = false;
             ResetGameplayState();
             _saveMenuOpen = true;
+            UpdateOverlayPauseState(ModEntry.IsNativeGardenOpen());
             _saveSwipeTouchId = -1;
             _saveSwipeMoved = false;
             var slots = _saveSlots.GetSlotsForCurrentSave(forceRefresh: true);
@@ -43,6 +44,7 @@ namespace SDVMobileControls
         {
             bool wasOpen = _saveMenuOpen;
             _saveMenuOpen = false;
+            UpdateOverlayPauseState(ModEntry.IsNativeGardenOpen());
             _saveSwipeTouchId = -1;
             _saveSwipeMoved = false;
             if (wasOpen && flushExternal)

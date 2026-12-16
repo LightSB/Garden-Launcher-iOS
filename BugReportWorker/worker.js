@@ -1,16 +1,19 @@
-// Garden Launcher iOS — Bug Report Bridge v2.0 (Cloudflare Worker -> Discord Webhook)
-// Sends rich Discord Embed + ONE consolidated BugReport-#GL-XXXXXX.zip bundle containing:
+// Garden Launcher iOS — Bug Report Bridge v2.3 (Cloudflare Worker -> Discord Forum / Text Webhook)
+// Creates a Forum thread (thread_name + optional applied_tags, auto-falling back to Text channels)
+// with rich Discord Embed + direct screenshot attachments (media0..media2) + BugReport-#GL-XXXXXX.zip:
 //   - 00-BAO-LOI-TONG-HOP.md   (full human-readable report: description, device, iOS, RAM, mods, diagnostics)
 //   - 01-report-metadata.json  (machine-readable JSON of all report fields & file inventory)
 //   - logs/*                   (all sanitized log files extracted losslessly from ErrorLogs.zip)
-//   - media/*                  (up to 3 attached images/videos: JPG/PNG/WEBP/GIF/MP4/MOV)
 //
 // Required Secrets in Worker Settings -> Variables & Secrets:
-//   DISCORD_WEBHOOK_URL = https://discord.com/api/webhooks/YOUR_ID/YOUR_TOKEN
-//   REPORT_CLIENT_KEY   = your-secret-client-key (must match SDV_BUG_REPORT_CLIENT_KEY at build time; fails closed if unset!)
+//   DISCORD_WEBHOOK_URL   = <your-discord-webhook-url>
+//   REPORT_CLIENT_KEY     = your-secret-client-key (must match SDV_BUG_REPORT_CLIENT_KEY at build time; fails closed if unset!)
+// Optional Variables:
+//   DISCORD_FORUM_TAG_IDS = comma-separated Discord Forum Tag IDs (only needed if "Require tags" is ON in Discord)
+//   DISCORD_FORUM_MODE    = "0" to force classic Text channel mode on first attempt (auto-retries either way)
 
 const MAX_ZIP_BYTES = 7.5 * 1024 * 1024;   // 7.5 MB cap for incoming ErrorLogs.zip
-const MAX_MEDIA_BYTES = 7.5 * 1024 * 1024; // 7.5 MB per image/video
+const MAX_MEDIA_BYTES = 7.5 * 1024 * 1024; // 7.5 MB per image
 const MAX_TOTAL_BYTES = 9.0 * 1024 * 1024; // 9.0 MB combined (safe margin under Discord 10 MB limit)
 const MAX_ZIP_ENTRIES = 128;               // Cap entries parsed from uploaded ErrorLogs.zip
 const MAX_RATE_MAP_SIZE = 4096;            // Bounded in-memory rate limit table
@@ -331,7 +334,7 @@ function makeReportId() {
   return out;
 }
 
-function detectAllowedMedia(buf, origName) {
+function detectAllowedMedia(buf) {
   const b = new Uint8Array(buf, 0, Math.min(16, buf.byteLength));
   if (b.length < 8) return null;
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
@@ -352,22 +355,40 @@ function detectAllowedMedia(buf, origName) {
   }
   if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
     const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
-    const low = (origName || "").toLowerCase();
-    if (brand === "qt  ") {
-      return { ext: "mov", mime: "video/quicktime" };
-    }
     const allowedHeicBrands = ["heic", "heix", "mif1", "msf1"];
     if (allowedHeicBrands.includes(brand)) {
       return { ext: "heic", mime: "image/heic" };
     }
-    const allowedMp4Brands = ["isom", "iso2", "mp41", "mp42", "avc1", "hvc1", "hev1", "M4V ", "3gp4", "3gp5", "mmp4", "MSNV"];
-    if (allowedMp4Brands.includes(brand)) {
-      const isMov = low.endsWith(".mov");
-      return isMov ? { ext: "mov", mime: "video/quicktime" } : { ext: "mp4", mime: "video/mp4" };
-    }
     return null;
   }
   return null;
+}
+
+function parseForumTagIds(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  const seen = new Set();
+  const out = [];
+  for (const part of raw.split(",")) {
+    const id = part.trim();
+    if (/^\d{15,22}$/.test(id) && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+      if (out.length >= 5) break;
+    }
+  }
+  return out;
+}
+
+function buildForumThreadName(reportId, category, appVersion, device, iosVersion, description) {
+  const cleanCat = String(category || "Khác").replace(/\s+/g, " ").trim();
+  const oneLineDesc = String(description || "").replace(/\s+/g, " ").trim();
+  const prefix = `[#${reportId}] ${cleanCat} — `;
+  const fallbackMeta = `v${appVersion} · ${device} · iOS ${iosVersion}`;
+  const tail = oneLineDesc.length >= 8 ? oneLineDesc : fallbackMeta;
+  const maxTail = Math.max(12, 100 - prefix.length);
+  const clippedTail = tail.length > maxTail ? `${tail.slice(0, maxTail - 1)}…` : tail;
+  const full = `${prefix}${clippedTail}`;
+  return full.length > 100 ? `${full.slice(0, 99)}…` : full;
 }
 
 function jsonResp(obj, status = 200, extraHeaders = null) {
@@ -418,17 +439,17 @@ function buildSummaryMarkdown(meta, logFileNames, mediaFileNames) {
 
   lines.push(
     ``,
-    `## 📦 Thành phần đính kèm trong gói tổng hợp này`,
+    `## 📦 Thành phần đính kèm`,
     ``,
-    `### 1. Nhật ký hệ thống & SMAPI (${logFileNames.length} tệp)`,
+    `### 1. Nhật ký hệ thống & SMAPI trong ZIP (${logFileNames.length} tệp)`,
     ...(logFileNames.length
       ? logFileNames.map((n) => `- \`${n}\``)
       : [`- *(Không có tệp log đính kèm)*`]),
     ``,
-    `### 2. Hình ảnh / Video minh họa (${mediaFileNames.length} tệp)`,
+    `### 2. Ảnh chụp màn hình đính kèm trực tiếp trên bài viết (${mediaFileNames.length} ảnh)`,
     ...(mediaFileNames.length
       ? mediaFileNames.map((n) => `- \`${n}\``)
-      : [`- *(Không có ảnh/video đính kèm)*`]),
+      : [`- *(Không có ảnh đính kèm)*`]),
     ``
   );
 
@@ -443,8 +464,11 @@ export default {
       return jsonResp({
         ok: true,
         service: "Garden Launcher Bug Report Bridge",
-        version: "2.2",
+        version: "2.3",
         consolidatedBundle: true,
+        forumSupport: true,
+        imagesOnly: true,
+        maxPhotos: 3,
         mediaSupport: true,
         configured: Boolean(env.DISCORD_WEBHOOK_URL && env.REPORT_CLIENT_KEY),
         endpoint: `${url.origin}/report`,
@@ -484,7 +508,7 @@ export default {
     const fullDescription = clampStr(form.get("description"), 8000, "");
     const embedDescription = clampStr(fullDescription, 2000, "");
     const contact = clampStr(form.get("contact"), 140, "Không cung cấp");
-    const appVersion = clampStr(form.get("appVersion"), 40, "2.0.2");
+    const appVersion = clampStr(form.get("appVersion"), 40, "3.0.12");
     const iosVersion = clampStr(form.get("iosVersion"), 40, "?");
     const device = clampStr(form.get("device"), 64, "iPhone");
     const ramInfo = clampStr(form.get("ramInfo"), 120, "?");
@@ -519,18 +543,18 @@ export default {
       totalBytes += buf.byteLength;
     }
 
-    // 2. Validate up to 3 optional image/video attachments (media0, media1, media2)
+    // 2. Validate up to 3 optional photo attachments (media0, media1, media2 — images only!)
     const mediaList = [];
     for (let i = 0; i < 3; i++) {
       const m = form.get(`media${i}`);
       if (!m || typeof m !== "object" || typeof m.arrayBuffer !== "function" || m.size <= 0) continue;
       if (m.size > MAX_MEDIA_BYTES) {
-        return jsonResp({ ok: false, error: "Tệp ảnh/video vượt quá giới hạn 7.5 MB." }, 413);
+        return jsonResp({ ok: false, error: "Tệp ảnh vượt quá giới hạn 7.5 MB." }, 413);
       }
       const mbuf = await m.arrayBuffer();
-      const det = detectAllowedMedia(mbuf, m.name || "");
+      const det = detectAllowedMedia(mbuf);
       if (!det) {
-        return jsonResp({ ok: false, error: "Chỉ hỗ trợ đính kèm hình ảnh (JPG/PNG/WEBP/GIF/HEIC) và video (MP4/MOV)." }, 400);
+        return jsonResp({ ok: false, error: "Chỉ hỗ trợ đính kèm hình ảnh (JPG/PNG/WEBP/GIF/HEIC)." }, 400);
       }
       if (totalBytes + mbuf.byteLength > MAX_TOTAL_BYTES) {
         return jsonResp({ ok: false, error: "Tổng dung lượng các tệp đính kèm vượt quá 9 MB." }, 413);
@@ -549,7 +573,7 @@ export default {
     const dt = dosDateTime(now);
     const reportId = makeReportId();
 
-    // 3. Collect all log entries & media entries into ONE consolidated ZIP package
+    // 3. Collect summary markdown + metadata JSON + logs into BugReport ZIP (screenshots attach directly for Forum preview)
     const bundleEntries = [];
     const logFileNames = [];
     const mediaFileNames = [];
@@ -572,9 +596,9 @@ export default {
 
     for (let i = 0; i < mediaList.length; i++) {
       const m = mediaList[i];
-      const mediaPath = `media/media-${reportId}-${i + 1}.${m.ext}`;
-      mediaFileNames.push(mediaPath);
-      bundleEntries.push(makeStoredEntry(mediaPath, new Uint8Array(m.buf), dt));
+      const fname = `screenshot-${reportId}-${i + 1}.${m.ext}`;
+      m.filename = fname;
+      mediaFileNames.push(fname);
     }
 
     const reportMeta = {
@@ -609,7 +633,7 @@ export default {
     const consolidatedZip = buildZipArchive(finalEntries);
     const bundleFilename = `BugReport-${reportId}.zip`;
 
-    // 4. Build rich Discord Embed + single consolidated bundle attachment
+    // 4. Build rich Discord Embed + ZIP + direct screenshot attachments (Forum thread supported + Text fallback)
     const fields = [
       { name: "Loại lỗi", value: `\`${category}\``, inline: true },
       { name: "Phiên bản", value: `\`Garden Launcher v${appVersion}\``, inline: true },
@@ -627,44 +651,79 @@ export default {
     const packageSummary = [
       `📦 ${bundleFilename} (${bundleKb} KB)`,
       `Báo cáo tổng hợp + ${logFileNames.length} log`,
-      ...(mediaFileNames.length ? [`${mediaFileNames.length} ảnh/video`] : []),
+      ...(mediaFileNames.length ? [`${mediaFileNames.length} ảnh`] : []),
     ].join(" · ");
 
-    const discordForm = new FormData();
-    discordForm.append(
-      "files[0]",
-      new Blob([consolidatedZip], { type: "application/zip" }),
-      bundleFilename
-    );
+    const threadName = buildForumThreadName(reportId, category, appVersion, device, iosVersion, fullDescription);
+    const appliedTags = parseForumTagIds(env.DISCORD_FORUM_TAG_IDS || "");
+    const attachmentsMeta = [
+      { id: 0, filename: bundleFilename },
+      ...mediaList.map((m, idx) => ({ id: idx + 1, filename: m.filename })),
+    ];
 
-    const payload = {
-      username: "Garden Launcher Bug Bot",
-      allowed_mentions: { parse: [] },
-      embeds: [
-        {
-          title: `🐞 Báo lỗi #${reportId} — ${category}`,
-          description: embedDescription,
-          color: categoryColor(category),
-          fields,
-          footer: { text: packageSummary },
-          timestamp: now.toISOString(),
-        },
-      ],
-      attachments: [{ id: 0, filename: bundleFilename }],
+    const buildDiscordForm = (includeForumFields) => {
+      const df = new FormData();
+      df.append("files[0]", new Blob([consolidatedZip], { type: "application/zip" }), bundleFilename);
+      for (let i = 0; i < mediaList.length; i++) {
+        const m = mediaList[i];
+        df.append(`files[${i + 1}]`, new Blob([m.buf], { type: m.mime }), m.filename);
+      }
+      const payload = {
+        username: "Garden Launcher Bug Bot",
+        allowed_mentions: { parse: [] },
+        embeds: [
+          {
+            title: `🐞 Báo lỗi #${reportId} — ${category}`,
+            description: embedDescription,
+            color: categoryColor(category),
+            fields,
+            footer: { text: packageSummary },
+            timestamp: now.toISOString(),
+          },
+        ],
+        attachments: attachmentsMeta,
+      };
+      if (includeForumFields) {
+        payload.thread_name = threadName;
+        if (appliedTags.length) {
+          payload.applied_tags = appliedTags;
+        }
+      }
+      df.append("payload_json", JSON.stringify(payload));
+      return df;
     };
-    discordForm.append("payload_json", JSON.stringify(payload));
 
     const webhookUrl = env.DISCORD_WEBHOOK_URL.includes("?")
       ? `${env.DISCORD_WEBHOOK_URL}&wait=true`
       : `${env.DISCORD_WEBHOOK_URL}?wait=true`;
 
-    const dResp = await fetch(webhookUrl, {
-      method: "POST",
-      body: discordForm,
-    });
+    const wantForum = env.DISCORD_FORUM_MODE !== "0";
+    let dResp = await fetch(webhookUrl, { method: "POST", body: buildDiscordForm(wantForum) });
+    let errTxt = dResp.ok ? "" : await dResp.text().catch(() => "");
+
+    if (!dResp.ok && dResp.status === 400) {
+      const isForumMismatch =
+        wantForum &&
+        (errTxt.includes("220003") || /only.*forum|cannot.*thread_name|thread_name.*forum/i.test(errTxt));
+      const needsThreadName =
+        !wantForum && (errTxt.includes("220001") || /thread_name/i.test(errTxt));
+      if (isForumMismatch || needsThreadName) {
+        dResp = await fetch(webhookUrl, { method: "POST", body: buildDiscordForm(!wantForum) });
+        errTxt = dResp.ok ? "" : await dResp.text().catch(() => "");
+      }
+    }
 
     if (!dResp.ok) {
-      const errTxt = await dResp.text().catch(() => "");
+      if (dResp.status === 400 && (errTxt.includes("40067") || /applied_tags|require.*tag/i.test(errTxt))) {
+        return jsonResp(
+          {
+            ok: false,
+            error: "Kênh Forum đang bật bắt buộc chọn Tag — hãy tắt 'Bắt buộc chọn Tag' hoặc đặt biến DISCORD_FORUM_TAG_IDS trên Cloudflare Worker.",
+            detail: errTxt.slice(0, 200),
+          },
+          502
+        );
+      }
       return jsonResp(
         { ok: false, error: `Discord từ chối gửi báo lỗi (HTTP ${dResp.status}).`, detail: errTxt.slice(0, 200) },
         502

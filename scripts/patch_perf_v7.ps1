@@ -2294,18 +2294,102 @@ if ($tEffect -and $fHdrVer -and $fMgfxSig -and $mBrReadByte -and $mBrReadI32) {
     $ilRC.Append($ilRC.Create([Mono.Cecil.Cil.OpCodes]::Ret))
     $tEffect.Methods.Add($mReadCnt)
 
-    # 3.5c Build Effect.ReadMgfxShaderIndex(BinaryReader r) -> (CurrentMgfxVersion < 10) ? (int)(sbyte)r.ReadByte() : r.ReadInt32()
+    # MGFX9 parameter counts alone use unsigned LEB128; keep the existing Effect MethodDef order intact.
+    $tGardenMgfx = New-Object Mono.Cecil.TypeDefinition("Microsoft.Xna.Framework.Graphics", "GardenMgfxHelper", [Mono.Cecil.TypeAttributes]"NotPublic, Abstract, Sealed, BeforeFieldInit", $mgMod.TypeSystem.Object)
+    $mReadParamCnt = New-Object Mono.Cecil.MethodDefinition("ReadMgfxParamCount", [Mono.Cecil.MethodAttributes]"Assembly, Static, HideBySig", $mgMod.TypeSystem.Int32)
+    $mReadParamCnt.Parameters.Add((New-Object Mono.Cecil.ParameterDefinition("reader", [Mono.Cecil.ParameterAttributes]::None, $tBinReader)))
+    $mReadParamCnt.Body.InitLocals = $true
+    # Int64 prevents malformed fifth-byte payload bits from wrapping into an in-bounds Int32.
+    $vParamCount = New-Object Mono.Cecil.Cil.VariableDefinition($mgMod.TypeSystem.Int64)
+    $vParamShift = New-Object Mono.Cecil.Cil.VariableDefinition($mgMod.TypeSystem.Int32)
+    $vParamByte = New-Object Mono.Cecil.Cil.VariableDefinition($mgMod.TypeSystem.Int32)
+    $mReadParamCnt.Body.Variables.Add($vParamCount)
+    $mReadParamCnt.Body.Variables.Add($vParamShift)
+    $mReadParamCnt.Body.Variables.Add($vParamByte)
+    $tInvalidData = New-Object Mono.Cecil.TypeReference("System.IO", "InvalidDataException", $mgMod, $tBinReader.Scope, $false)
+    $mInvalidDataCtor = New-Object Mono.Cecil.MethodReference(".ctor", $mgMod.TypeSystem.Void, $tInvalidData)
+    $mInvalidDataCtor.HasThis = $true
+    $mInvalidDataCtor.Parameters.Add((New-Object Mono.Cecil.ParameterDefinition($mgMod.TypeSystem.String)))
+    $ilPC = $mReadParamCnt.Body.GetILProcessor()
+    $lLegacyParam = $ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+    $lModernParam = $ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+    $lParamLoop = $ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamShift)
+    $lBadParamEncoding = $ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "Bad MGFX9 7-bit count")
+    $lParamBounds = $ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamCount)
+    $lBadParamBounds = $ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "MGFX9 param count out of bounds")
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldsfld, $fCurVer))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 9))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Blt, $lLegacyParam))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldsfld, $fCurVer))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 9))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Bgt, $lModernParam))
+    $ilPC.Append($lParamLoop)
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 35))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Bge, $lBadParamEncoding))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mBrReadByte))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Stloc, $vParamByte))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamCount))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamByte))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 127))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::And))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Conv_I8))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamShift))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Shl))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Or))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Stloc, $vParamCount))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamByte))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 128))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::And))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $lParamBounds))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamShift))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_7))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Add))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Stloc, $vParamShift))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Br, $lParamLoop))
+    $ilPC.Append($lParamBounds)
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Conv_I8))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Blt, $lBadParamBounds))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamCount))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 4096))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Conv_I8))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Bgt, $lBadParamBounds))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vParamCount))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Conv_I4))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ret))
+    $ilPC.Append($lBadParamEncoding)
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Newobj, $mInvalidDataCtor))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Throw))
+    $ilPC.Append($lBadParamBounds)
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Newobj, $mInvalidDataCtor))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Throw))
+    $ilPC.Append($lLegacyParam)
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mBrReadByte))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ret))
+    $ilPC.Append($lModernParam)
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mBrReadI32))
+    $ilPC.Append($ilPC.Create([Mono.Cecil.Cil.OpCodes]::Ret))
+    $tGardenMgfx.Methods.Add($mReadParamCnt)
+    # Append the helper TypeDef immediately before writing, after all other generated types.
+
+    # 3.5c Build Effect.ReadMgfxShaderIndex(BinaryReader r): only byte 255 means a missing shader.
     $mReadIdx = New-Object Mono.Cecil.MethodDefinition("ReadMgfxShaderIndex", [Mono.Cecil.MethodAttributes]"Public, Static", $mgMod.TypeSystem.Int32)
     $mReadIdx.Parameters.Add((New-Object Mono.Cecil.ParameterDefinition("r", [Mono.Cecil.ParameterAttributes]::None, $tBinReader)))
     $ilRI = $mReadIdx.Body.GetILProcessor()
     $lV10Idx = $ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+    $lReturnIdx = $ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ret)
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ldsfld, $fCurVer))
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_S, [sbyte]10))
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Bge, $lV10Idx))
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mBrReadByte))
-    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Conv_I1))
-    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ret))
+    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Dup))
+    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 255))
+    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Bne_Un, $lReturnIdx))
+    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Pop))
+    $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_M1))
+    $ilRI.Append($lReturnIdx)
     $ilRI.Append($lV10Idx)
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mBrReadI32))
     $ilRI.Append($ilRI.Create([Mono.Cecil.Cil.OpCodes]::Ret))
@@ -2332,7 +2416,8 @@ if ($tEffect -and $fHdrVer -and $fMgfxSig -and $mBrReadByte -and $mBrReadI32) {
         foreach ($ins in $em.Body.Instructions) {
             if ($ins.OpCode.Name -eq "callvirt" -and "$($ins.Operand)" -eq "System.Int32 System.IO.BinaryReader::ReadInt32()") {
                 $ins.OpCode  = [Mono.Cecil.Cil.OpCodes]::Call
-                $ins.Operand = $mReadCnt
+                if ($mName -eq "ReadParameters") { $ins.Operand = $mReadParamCnt }
+                else { $ins.Operand = $mReadCnt }
             }
         }
     }
@@ -2428,12 +2513,14 @@ if ($tShader -and $mStrReplace -and $mStrContains -and $mStrConcat2) {
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "#version "))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mStrContains))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $lRetG))
-    # GLSL ES 1.00 only: rewrite legacy texture2DLod( -> texture2DLodEXT(
-    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
-    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "texture2DLod("))
-    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "texture2DLodEXT("))
-    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mStrReplace))
-    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Starg, $mPatchGlsl.Parameters[0]))
+    # GLSL ES 1.00 only: rewrite both legacy explicit-LOD texture functions.
+    foreach ($rep in @(@("texture2DLod(", "texture2DLodEXT("), @("texture2DGrad(", "texture2DGradEXT("))) {
+        $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
+        $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, $rep[0]))
+        $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, $rep[1]))
+        $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mStrReplace))
+        $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Starg, $mPatchGlsl.Parameters[0]))
+    }
 
     # 1) Prepend missing `#extension` directives FIRST at line 1
     $lCheckLodExt = $ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
@@ -2460,6 +2547,7 @@ if ($tShader -and $mStrReplace -and $mStrContains -and $mStrConcat2) {
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Starg, $mPatchGlsl.Parameters[0]))
 
     $lCheckPrec = $ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+    $lAddLodExt = $ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "#extension GL_EXT_shader_texture_lod : enable`n")
     $ilG.Append($lCheckLodExt)
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "GL_EXT_shader_texture_lod"))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mStrContains))
@@ -2467,8 +2555,12 @@ if ($tShader -and $mStrReplace -and $mStrContains -and $mStrConcat2) {
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "texture2DLodEXT("))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mStrContains))
+    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $lAddLodExt))
+    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
+    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "texture2DGradEXT("))
+    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $mStrContains))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $lCheckPrec))
-    $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldstr, "#extension GL_EXT_shader_texture_lod : enable`n"))
+    $ilG.Append($lAddLodExt)
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Call, $mStrConcat2))
     $ilG.Append($ilG.Create([Mono.Cecil.Cil.OpCodes]::Starg, $mPatchGlsl.Parameters[0]))
@@ -3201,15 +3293,20 @@ if ($tXactSound -and $tSeInst -and $tAudioEng -and $tSoundBank -and $cd -and $ar
     $mSeiSetLoop  = $tSeInst.Methods | Where-Object { $_.Name -eq "set_IsLooped" -and $_.Parameters.Count -eq 1 } | Select-Object -First 1
     $mAeGetCats   = $tAudioEng.Methods | Where-Object { $_.Name -eq "get_Categories" } | Select-Object -First 1
 
-    # 0) Also clamp _categoryID inside XactSound.UpdateState() against AudioEngine.Categories.Length!
+    # 0) Clamp _categoryID and reject missing categories/volume storage before UpdateState dereferences them.
     if ($mXsUpdState -and $mAeGetCats) {
         Expand-ShortBranches $mXsUpdState
         $usIL = $mXsUpdState.Body.GetILProcessor()
         $vUsCats = New-Object Mono.Cecil.Cil.VariableDefinition($mAeGetCats.ReturnType)
+        $tUsCategory = $mgMod.GetType("Microsoft.Xna.Framework.Audio.AudioCategory")
+        $fUsCategoryVolume = $tUsCategory.Fields | Where-Object { $_.Name -eq "_volume" }
+        $vUsCategory = New-Object Mono.Cecil.Cil.VariableDefinition($tUsCategory)
         $mXsUpdState.Body.Variables.Add($vUsCats)
+        $mXsUpdState.Body.Variables.Add($vUsCategory)
         $mXsUpdState.Body.InitLocals = $true
         $us0 = $mXsUpdState.Body.Instructions[0]
         $usRet = $mXsUpdState.Body.Instructions[$mXsUpdState.Body.Instructions.Count - 1]
+        $usCategoryCheck = $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vUsCats)
         foreach ($ins in @(
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_1),
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $usRet),
@@ -3228,11 +3325,48 @@ if ($tXactSound -and $tSeInst -and $tAudioEng -and $tSoundBank -and $cd -and $ar
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vUsCats),
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldlen),
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Conv_U4),
-            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Blt_Un, $us0),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Blt_Un, $usCategoryCheck),
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
             $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0),
-            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Stfld, $fXsCatId)
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Stfld, $fXsCatId),
+            $usCategoryCheck,
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldfld, $fXsCatId),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldelem_Ref),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Stloc, $vUsCategory),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vUsCategory),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $usRet),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vUsCategory),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldfld, $fUsCategoryVolume),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $usRet),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vUsCategory),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldfld, $fUsCategoryVolume),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldlen),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $usRet)
         )) { $usIL.InsertBefore($us0, $ins) }
+
+        $usClipsLoad = $mXsUpdState.Body.Instructions | Where-Object {
+            $_.OpCode.Name -eq "ldfld" -and $_.Operand.Name -eq "_soundClips"
+        } | Select-Object -First 1
+        $vUsClips = $mXsUpdState.Body.Variables | Where-Object {
+            $_.VariableType.FullName -eq "Microsoft.Xna.Framework.Audio.XactClip[]"
+        } | Select-Object -First 1
+        $usAfterClipsStore = $usClipsLoad.Next.Next
+        $usIL.InsertBefore($usAfterClipsStore, $usIL.Create([Mono.Cecil.Cil.OpCodes]::Ldloc, $vUsClips))
+        $usIL.InsertBefore($usAfterClipsStore, $usIL.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $usRet))
+        $usClipCall = $mXsUpdState.Body.Instructions | Where-Object {
+            $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.DeclaringType.Name -eq "XactClip" -and $_.Operand.Name -eq "UpdateState"
+        } | Select-Object -First 1
+        $usClipElement = $usClipsLoad
+        while ($usClipElement -and $usClipElement.OpCode.Name -ne "ldelem.ref") { $usClipElement = $usClipElement.Next }
+        if (-not $usClipElement -or -not $usClipCall -or -not $vUsClips) { throw "Could not locate XactSound.UpdateState clip loop!" }
+        $usClipArgs = $usClipElement.Next
+        foreach ($ins in @(
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Dup),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $usClipArgs),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Pop),
+            $usIL.Create([Mono.Cecil.Cil.OpCodes]::Br, $usClipCall.Next)
+        )) { $usIL.InsertBefore($usClipArgs, $ins) }
     }
 
     Expand-ShortBranches $mXsPlay
@@ -3845,6 +3979,7 @@ if ($tFixSe -and $tFixOgg) {
     }
 }
 
+if ($tGardenMgfx) { $mgMod.Types.Add($tGardenMgfx) }
 $mgAsm.Write($outMG)
 $mgAsm.Dispose()
 Verify-Assembly $outMG

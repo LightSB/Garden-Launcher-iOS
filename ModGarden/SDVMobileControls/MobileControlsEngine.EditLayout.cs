@@ -59,6 +59,7 @@ namespace SDVMobileControls
             _gamepadHideHud = false;
             ResetGameplayState();
             _editMode = true;
+            UpdateOverlayPauseState(ModEntry.IsNativeGardenOpen());
             _keyPickerOpen = false;
             _pickerStatusText = null;
             _editUndoStack.Clear();
@@ -95,6 +96,7 @@ namespace SDVMobileControls
         {
             bool wasEdit = _editMode;
             _editMode = false;
+            UpdateOverlayPauseState(ModEntry.IsNativeGardenOpen());
             _keyPickerOpen = false;
             _pickerStatusText = null;
             _editUndoStack.Clear();
@@ -548,10 +550,176 @@ namespace SDVMobileControls
             float baseH = Math.Clamp(visH / sc, 36f, _vpH * 0.45f);
             float rcx = visX + visW * 0.5f;
             float rcy = visY + visH * 0.5f;
-            b.W = Math.Clamp(baseW / _vpW, 0.035f, 0.35f);
-            b.H = Math.Clamp(baseH / _vpH, 0.050f, 0.45f);
+            b.W = Math.Clamp(baseW / _vpW, 0.025f, 0.35f);
+            b.H = Math.Clamp(baseH / _vpH, 0.045f, 0.45f);
             b.X = Math.Clamp((rcx - baseW * 0.5f) / _vpW, 0.0f, Math.Max(0.001f, 1.0f - b.W));
             b.Y = Math.Clamp((rcy - baseH * 0.5f) / _vpH, 0.0f, Math.Max(0.001f, 1.0f - b.H));
+        }
+
+        // Moving a key must never round its saved dimensions through the resize path.
+        private void MoveCustomKeyToVpPos(CustomKeyButton b, float visX, float visY)
+        {
+            if (b == null || _vpW <= 0 || _vpH <= 0) return;
+            Rectangle r = GetCustomKeyRect(b);
+            float baseW = b.Shape == 0 ? Math.Max(1f, b.W * _vpW) : Math.Max(36f, b.H * _vpH);
+            float baseH = b.Shape == 0 ? Math.Max(1f, b.H * _vpH) : baseW;
+            visX = Math.Clamp(visX, 2f, Math.Max(2f, _vpW - r.Width - 2f));
+            visY = Math.Clamp(visY, 2f, Math.Max(2f, _vpH - r.Height - 2f));
+            b.X = Math.Clamp((visX + r.Width / 2 - baseW * 0.5f) / _vpW, 0f, Math.Max(0f, 1f - baseW / _vpW));
+            b.Y = Math.Clamp((visY + r.Height / 2 - baseH * 0.5f) / _vpH, 0f, Math.Max(0f, 1f - baseH / _vpH));
+        }
+
+        private void ApplyAutoSetupLayout()
+        {
+            PushEditUndoSnapshot();
+            ClearEditDragAndSnapState();
+            ComputeLayout(force: true);
+            RefreshEditUiModRects();
+            int gap = Math.Max(6, _vpH / 100);
+            int safeL = Math.Max(gap, _safeLeftPx + gap);
+            int safeR = _vpW - Math.Max(gap, _safeRightPx + gap);
+            int safeT = Math.Max(gap, _safeTopPx + gap);
+            int safeB = _vpH - Math.Max(gap, _safeBottomPx + gap);
+            int controlsL = safeL;
+            int controlsR = safeR;
+            if (_cfg.VerticalToolbar && !_verticalToolbar.Bounds.IsEmpty)
+            {
+                if (_cfg.ToolbarSide == 0) controlsL = Math.Max(controlsL, _verticalToolbar.Bounds.Right + gap);
+                else controlsR = Math.Min(controlsR, _verticalToolbar.Bounds.Left - gap);
+            }
+
+            _cfg.TopBarX = Math.Clamp((controlsL + 4f) / Math.Max(1, _vpW), 0.01f, 0.85f);
+            _cfg.TopBarY = Math.Clamp((safeT + 4f) / Math.Max(1, _vpH), 0.005f, 0.90f);
+
+            if (_cfg.Mode != MobileControlMode.TapToMove)
+            {
+                // Compact corner controls leave the center free for the game and PC key rows.
+                _cfg.InvJoyW = 0.23f; _cfg.InvJoyH = 0.30f;
+                _cfg.InvToolW = 0.075f; _cfg.InvToolH = 0.22f;
+                _cfg.InvActW = 0.075f; _cfg.InvActH = 0.22f;
+                _cfg.VisJoyR = 0.13f;
+                _cfg.VisToolR = 0.075f;
+                _cfg.VisActR = 0.075f;
+                ComputeLayout(force: true);
+
+                void PlaceControl(EditTarget target, int x, int y)
+                {
+                    Rectangle r = GetEditRect(target);
+                    EditTarget logical = target;
+                    if (_cfg.SwapRightButtons && target == EditTarget.Tool) logical = EditTarget.Act;
+                    else if (_cfg.SwapRightButtons && target == EditTarget.Act) logical = EditTarget.Tool;
+                    if (IsInvisibleBarMode)
+                    {
+                        float nx = (_cfg.LeftHandedMobile ? _vpW - x - r.Width : x) / (float)_vpW;
+                        float ny = y / (float)_vpH;
+                        if (logical == EditTarget.Joy) { _cfg.InvJoyX = nx; _cfg.InvJoyY = ny; }
+                        else if (logical == EditTarget.Tool) { _cfg.InvToolX = nx; _cfg.InvToolY = ny; }
+                        else { _cfg.InvActX = nx; _cfg.InvActY = ny; }
+                    }
+                    else
+                    {
+                        float cx = (x + r.Width * 0.5f) / _vpW;
+                        float cy = Math.Clamp((y + r.Height * 0.5f) / _vpH, 0.08f, 0.95f);
+                        if (_cfg.LeftHandedMobile) cx = 1f - cx;
+                        if (logical == EditTarget.Joy) { _cfg.VisJoyX = cx; _cfg.VisJoyY = cy; }
+                        else if (logical == EditTarget.Tool) { _cfg.VisToolX = cx; _cfg.VisToolY = cy; }
+                        else { _cfg.VisActX = cx; _cfg.VisActY = cy; }
+                    }
+                }
+
+                Rectangle joy = GetEditRect(EditTarget.Joy);
+                Rectangle tool = GetEditRect(EditTarget.Tool);
+                Rectangle act = GetEditRect(EditTarget.Act);
+                int bottom = Math.Min(safeB, (int)(_vpH * 0.985f));
+                bool leftHanded = _cfg.LeftHandedMobile;
+                PlaceControl(EditTarget.Joy, leftHanded ? controlsR - joy.Width : controlsL, bottom - joy.Height);
+                int outerW = _cfg.SwapRightButtons ? tool.Width : act.Width;
+                int outerX = leftHanded ? controlsL : controlsR - outerW;
+                int innerX = leftHanded ? outerX + outerW + gap : outerX - gap - (_cfg.SwapRightButtons ? act.Width : tool.Width);
+                PlaceControl(EditTarget.Tool, _cfg.SwapRightButtons ? outerX : innerX, bottom - tool.Height);
+                PlaceControl(EditTarget.Act, _cfg.SwapRightButtons ? innerX : outerX, bottom - act.Height);
+            }
+            ComputeLayout(force: true);
+
+            var occupied = new List<Rectangle>(_editUiModRects);
+            if (_cfg.ShowTopUtility) occupied.Add(_topBarGroupRect);
+            if (_cfg.VerticalToolbar && !_verticalToolbar.Bounds.IsEmpty) occupied.Add(_verticalToolbar.Bounds);
+            // Reserve the clock area even while its native HUD menu is temporarily hidden.
+            int clockW = Math.Max(215, (int)(_vpW * 0.21f));
+            occupied.Add(new Rectangle(Math.Max(safeL, controlsR - clockW), safeT, clockW, Math.Max(96, (int)(_vpH * 0.25f))));
+            if (_cfg.Mode != MobileControlMode.TapToMove)
+            {
+                occupied.Add(GetEditRect(EditTarget.Joy));
+                occupied.Add(GetEditRect(EditTarget.Tool));
+                occupied.Add(GetEditRect(EditTarget.Act));
+            }
+
+            GetMenuPillNormalizedSize(out float normW, out float normH);
+            for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+            {
+                CustomKeyButton key = _cfg.CustomKeys[i];
+                key.Shape = 0;
+                key.W = normW;
+                key.H = normH;
+                Rectangle keyRect = GetCustomKeyRect(key);
+                bool placed = false;
+                // First keep clean rows, then inspect finer rows around irregular UI-mod widgets.
+                for (int pass = 0; pass < 2 && !placed; pass++)
+                {
+                    int rowStep = pass == 0 ? keyRect.Height + gap : 1;
+                    for (int y = safeT; y + keyRect.Height <= safeB && !placed; y += rowStep)
+                    {
+                        int x = safeL;
+                        while (x + keyRect.Width <= safeR)
+                        {
+                            Rectangle candidate = new Rectangle(x, y, keyRect.Width, keyRect.Height);
+                            int nextX = x;
+                            for (int j = 0; j < occupied.Count; j++)
+                            {
+                                Rectangle blocker = occupied[j];
+                                blocker.Inflate(gap, gap);
+                                if (candidate.Intersects(blocker)) nextX = Math.Max(nextX, blocker.Right);
+                            }
+                            if (nextX == x)
+                            {
+                                MoveCustomKeyToVpPos(key, x, y);
+                                Rectangle actual = GetCustomKeyRect(key);
+                                // Scaling and viewport clamping may shift the requested position.
+                                if (actual.Left < safeL || actual.Top < safeT) { x++; continue; }
+                                if (actual.Right > safeR || actual.Bottom > safeB) break;
+                                for (int j = 0; j < occupied.Count; j++)
+                                {
+                                    Rectangle blocker = occupied[j];
+                                    blocker.Inflate(gap, gap);
+                                    if (actual.Intersects(blocker)) nextX = Math.Max(nextX, blocker.Right);
+                                }
+                                if (nextX == x)
+                                {
+                                    occupied.Add(actual);
+                                    placed = true;
+                                    break;
+                                }
+                            }
+                            x = nextX;
+                        }
+                    }
+                }
+                if (!placed)
+                {
+                    // Keep a valid prior layout when UI widgets leave no room for every key.
+                    _cfg.RestoreLayoutSnapshot(_editUndoStack[_editUndoStack.Count - 1]);
+                    ComputeLayout(force: true);
+                    _editLiveBadgeAnchor = _editToolbarRect;
+                    _editLiveBadgeText = GardenLang.L("No free room", "Không đủ chỗ");
+                    ModEntry.TriggerNativeHaptic(0);
+                    return;
+                }
+            }
+            ComputeLayout(force: true);
+            _editLiveBadgeAnchor = _editToolbarRect;
+            _editLiveBadgeText = GardenLang.L("Auto Layout", "Đã tự xếp");
+            ModEntry.TriggerNativeHaptic(2);
+            try { Game1.playSound("smallSelect"); } catch { }
         }
 
         internal void CycleCustomKeyShape(int customId)
@@ -658,7 +826,7 @@ namespace SDVMobileControls
                 {
                     var e = entries[i];
                     float nx = Math.Clamp(avgCx - e.Rect.Width * 0.5f, safeL, Math.Max(safeL, safeR - e.Rect.Width));
-                    SetCustomKeyFromVpRect(e.Btn, nx, curY, e.Rect.Width, e.Rect.Height);
+                    MoveCustomKeyToVpPos(e.Btn, nx, curY);
                     curY += e.Rect.Height + gap;
                 }
             }
@@ -701,7 +869,7 @@ namespace SDVMobileControls
                     {
                         var e = row[j];
                         float ny = avgCy - e.Rect.Height * 0.5f;
-                        SetCustomKeyFromVpRect(e.Btn, curX, ny, e.Rect.Width, e.Rect.Height);
+                        MoveCustomKeyToVpPos(e.Btn, curX, ny);
                         curX += e.Rect.Width + gap;
                     }
                     prevRowBottom = avgCy + rowMaxH * 0.5f;
@@ -726,7 +894,7 @@ namespace SDVMobileControls
                 if (b != null)
                 {
                     Rectangle r = GetCustomKeyRect(b);
-                    SetCustomKeyFromVpRect(b, r.X + dxPx, r.Y + dyPx, r.Width, r.Height);
+                    MoveCustomKeyToVpPos(b, r.X + dxPx, r.Y + dyPx);
                 }
             }
             else if (_editSelected == EditTarget.Toolbar)
@@ -826,7 +994,8 @@ namespace SDVMobileControls
                             }
                             PushEditUndoSnapshot();
                             int anchorId = (_editSelected == EditTarget.CustomKey) ? _editSelectedCustomId : -1;
-                            var added = _cfg.AddCustomKey(kc.Label, (int)kc.Key, anchorId, save: false);
+                            GetMenuPillNormalizedSize(out float normW, out float normH);
+                            var added = _cfg.AddCustomKey(kc.Label, (int)kc.Key, anchorId, normW, normH, save: false, viewportW: _vpW, viewportH: _vpH);
                             if (added != null)
                             {
                                 _editSelected = EditTarget.CustomKey;
@@ -837,6 +1006,12 @@ namespace SDVMobileControls
                                 ComputeLayout(force: true);
                                 ModEntry.TriggerNativeHaptic(1);
                                 try { Game1.playSound("coin"); } catch { }
+                            }
+                            else
+                            {
+                                _editUndoStack.RemoveAt(_editUndoStack.Count - 1);
+                                _pickerStatusText = GardenLang.L("No free room for another key", "Khong du cho them phim");
+                                try { Game1.playSound("cancel"); } catch { }
                             }
                             return;
                         }
@@ -1007,6 +1182,12 @@ namespace SDVMobileControls
                         _editDragTarget = EditTarget.None;
                         ModEntry.TriggerNativeHaptic(1);
                         try { Game1.playSound("smallSelect"); } catch { }
+                        return;
+                    }
+                    if (_editAutoBtnRect.Contains(pt))
+                    {
+                        ApplyAutoSetupLayout();
+                        _editTouchId = tl.Id;
                         return;
                     }
                     if (_editMagnetBtnRect.Contains(pt))
@@ -1359,10 +1540,10 @@ namespace SDVMobileControls
                 int sy = Math.Clamp(scy - side / 2, 2, Math.Max(2, _vpH - side - 2));
                 return new Rectangle(sx, sy, side, side);
             }
-            int baseW = Math.Max(36, (int)Math.Round(b.W * _vpW));
-            int baseH = Math.Max(36, (int)Math.Round(b.H * _vpH));
-            int w = Math.Max(30, (int)Math.Round(baseW * sc));
-            int h = Math.Max(30, (int)Math.Round(baseH * sc));
+            float baseW = Math.Max(1f, b.W * _vpW);
+            float baseH = Math.Max(1f, b.H * _vpH);
+            int w = Math.Max(1, (int)Math.Round(baseW * sc));
+            int h = Math.Max(1, (int)Math.Round(baseH * sc));
             int cx = (int)Math.Round(b.X * _vpW + baseW * 0.5f);
             int cy = (int)Math.Round(b.Y * _vpH + baseH * 0.5f);
             int x = Math.Clamp(cx - w / 2, 2, Math.Max(2, _vpW - w - 2));
@@ -1416,8 +1597,8 @@ namespace SDVMobileControls
 
             if (IsInvisibleBarMode)
             {
-                float nw = Math.Clamp(_editPinchBaseW * ratio / Math.Max(1f, _vpW), 0.06f, logical == EditTarget.Joy ? 0.75f : 0.45f);
-                float nh = Math.Clamp(_editPinchBaseH * ratio / Math.Max(1f, _vpH), 0.14f, 0.95f);
+                float nw = Math.Clamp(_editPinchBaseW * ratio / Math.Max(1f, _vpW), logical == EditTarget.Joy ? 0.12f : 0.055f, logical == EditTarget.Joy ? 0.75f : 0.45f);
+                float nh = Math.Clamp(_editPinchBaseH * ratio / Math.Max(1f, _vpH), logical == EditTarget.Joy ? 0.18f : 0.12f, 0.95f);
                 float cxN = _editPinchCenterVp.X / Math.Max(1f, _vpW);
                 float cyN = _editPinchCenterVp.Y / Math.Max(1f, _vpH);
                 float nx = mirrorX ? Math.Clamp(1f - cxN - nw * 0.5f, 0.01f, 0.99f - nw) : Math.Clamp(cxN - nw * 0.5f, 0.01f, 0.99f - nw);
@@ -1597,7 +1778,7 @@ namespace SDVMobileControls
 
                     var peers = BuildMagneticPeerRects(EditTarget.CustomKey, b.Id);
                     Vector2 snapped = ApplyMagneticSnapToRect(_editRawPosVp.X, _editRawPosVp.Y, curR.Width, curR.Height, peers, out bool snappedAny);
-                    SetCustomKeyFromVpRect(b, snapped.X, snapped.Y, curR.Width, curR.Height);
+                    MoveCustomKeyToVpPos(b, snapped.X, snapped.Y);
                     Rectangle nr = GetCustomKeyRect(b);
                     _editLiveBadgeAnchor = nr;
                     _editLiveBadgeText = snappedAny ? $"MAG {nr.X},{nr.Y}" : $"{nr.X},{nr.Y}";
@@ -1688,8 +1869,8 @@ namespace SDVMobileControls
 
         private void DrawEditLayoutOverlay(SpriteBatch sb)
         {
-            // Light scrim (26%) so live UI-Mod widgets (UI Info Suite 2, NPC Map Locations, custom clocks) stay crystal clear!
-            sb.Draw(_pixel, new Rectangle(0, 0, _vpW, _vpH), Color.Black * 0.26f);
+            // Dim the game while keeping live UI-mod widgets visible for placement.
+            sb.Draw(_pixel, new Rectangle(0, 0, _vpW, _vpH), Color.Black * 0.40f);
 
             // Subtle alignment grid when Magnetic Snap is active
             if (_cfg.LayoutMagnet)
@@ -1808,20 +1989,18 @@ namespace SDVMobileControls
             // Glowing Magnetic Snap Guides, Dock Gap Badges & Live Dimensions Pill
             DrawSnapGuides(sb);
 
-            // Movable / Top<->Bottom flippable UI-Mod-compatible Native Stardew Primary Toolbar
-            PixelUi.DrawNativeDialogBox(sb, _pixel, _editToolbarRect, 0.96f, drawShadow: true);
-            float tbScale = Math.Clamp(_vpH / 960f, 0.64f, 1.18f);
+            // Movable studio toolbar with clear colors for each action.
+            DrawEditStudioPanel(sb, _editToolbarRect);
+            float tbScale = Math.Clamp(_vpH / 840f, 0.72f, 1.24f);
             string moveLbl = (_editBarNormY < 0.45f) ? GardenLang.L("Down", "Xuống") : GardenLang.L("Up", "Lên");
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editBarMoveBtnRect, moveLbl, new Color(226, 240, 255), tbScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editAddKeyBtnRect, GardenLang.L("+Key", "+Phím"), new Color(244, 232, 255), tbScale, _vpH, drawShadow: false);
-            Color magTint = _cfg.LayoutMagnet ? new Color(196, 248, 255) : (Color.White * 0.65f);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editMagnetBtnRect, GardenLang.L("MAG", "Hút"), magTint, tbScale, _vpH, drawShadow: false);
-            bool canUndo = _editUndoStack.Count > 0;
-            Color undoTint = canUndo ? new Color(255, 246, 214) : (Color.White * 0.48f);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editUndoBtnRect, GardenLang.L("Undo", "Hoàn"), undoTint, tbScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editResetBtnRect, "Reset", Color.White, tbScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editCancelBtnRect, GardenLang.L("Cancel", "Hủy"), new Color(255, 236, 224), tbScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editSaveBtnRect, GardenLang.L("Save", "Lưu"), new Color(224, 255, 222), tbScale, _vpH, drawShadow: false);
+            DrawEditStudioButton(sb, _editBarMoveBtnRect, moveLbl, new Color(55, 78, 109), tbScale);
+            DrawEditStudioButton(sb, _editAddKeyBtnRect, GardenLang.L("+Key", "+Phím"), new Color(114, 62, 163), tbScale);
+            DrawEditStudioButton(sb, _editAutoBtnRect, GardenLang.L("Auto", "Tự xếp"), new Color(65, 105, 225), tbScale);
+            DrawEditStudioButton(sb, _editMagnetBtnRect, GardenLang.L("MAG", "Hút"), _cfg.LayoutMagnet ? new Color(21, 115, 128) : new Color(54, 65, 81), tbScale);
+            DrawEditStudioButton(sb, _editUndoBtnRect, GardenLang.L("Undo", "Hoàn"), new Color(134, 91, 29), tbScale, _editUndoStack.Count > 0);
+            DrawEditStudioButton(sb, _editResetBtnRect, "Reset", new Color(127, 70, 38), tbScale);
+            DrawEditStudioButton(sb, _editCancelBtnRect, GardenLang.L("Cancel", "Hủy"), new Color(151, 49, 62), tbScale);
+            DrawEditStudioButton(sb, _editSaveBtnRect, GardenLang.L("Save", "Lưu"), new Color(29, 115, 65), tbScale);
 
             // Contextual Selected-Element Inspector Bar (Micro-Nudge, Size Step, Shape Lock, Match All, Tidy Align, Delete)
             if (_editSelected != EditTarget.None && !_editInspectorRect.IsEmpty)
@@ -1973,9 +2152,9 @@ namespace SDVMobileControls
 
         private void DrawEditInspectorBar(SpriteBatch sb)
         {
-            PixelUi.DrawNativeDialogBox(sb, _pixel, _editInspectorRect, 0.96f, drawShadow: true);
+            DrawEditStudioPanel(sb, _editInspectorRect);
 
-            float fScale = Math.Clamp(_vpH / 980f, 0.60f, 1.12f);
+            float fScale = Math.Clamp(_vpH / 840f, 0.72f, 1.24f);
             int smallFs = Math.Max(1, _vpH / 340);
 
             // Selected item summary badge
@@ -2007,20 +2186,21 @@ namespace SDVMobileControls
                 if (!er.IsEmpty) selDim = $"{er.Width}x{er.Height}";
             }
 
-            PixelUi.DrawNativeSubBox(sb, _pixel, _inspLabelRect, new Color(246, 232, 204), 0.94f);
+            sb.Draw(_pixel, _inspLabelRect, new Color(31, 39, 53));
+            DrawRectOutline(sb, _inspLabelRect, 1, new Color(84, 103, 130));
             string fullInfo = string.IsNullOrEmpty(selDim) ? selTitle : $"{selTitle} {selDim}";
-            DrawCenteredGameText(sb, _pixel, _bridge, fullInfo, _inspLabelRect, Game1.textColor, fScale * 0.92f, smallFs);
+            DrawCenteredGameText(sb, _pixel, _bridge, fullInfo, _inspLabelRect, Color.White, fScale * 0.92f, smallFs);
 
             // Micro-nudge D-pad buttons (< ^ v >) + Size step (- / +)
-            Color nudgeTint = new Color(240, 244, 255);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspLeftRect, "<", nudgeTint, fScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspUpRect, "^", nudgeTint, fScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspDownRect, "v", nudgeTint, fScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspRightRect, ">", nudgeTint, fScale, _vpH, drawShadow: false);
+            Color nudgeTint = new Color(45, 75, 113);
+            DrawEditStudioButton(sb, _inspLeftRect, "<", nudgeTint, fScale);
+            DrawEditStudioButton(sb, _inspUpRect, "^", nudgeTint, fScale);
+            DrawEditStudioButton(sb, _inspDownRect, "v", nudgeTint, fScale);
+            DrawEditStudioButton(sb, _inspRightRect, ">", nudgeTint, fScale);
 
-            Color sizeTint = new Color(255, 244, 218);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspMinusRect, "-", sizeTint, fScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspPlusRect, "+", sizeTint, fScale, _vpH, drawShadow: false);
+            Color sizeTint = new Color(127, 90, 34);
+            DrawEditStudioButton(sb, _inspMinusRect, "-", sizeTint, fScale);
+            DrawEditStudioButton(sb, _inspPlusRect, "+", sizeTint, fScale);
 
             if (_editSelected == EditTarget.CustomKey)
             {
@@ -2032,30 +2212,30 @@ namespace SDVMobileControls
                     2 => GardenLang.L("Circ", "Tròn"),
                     _ => GardenLang.L("Rect", "CN")
                 };
-                Color shapeTint = sh == 2 ? new Color(224, 248, 255) : (sh == 1 ? new Color(236, 255, 230) : new Color(248, 238, 255));
+                Color shapeTint = sh == 2 ? new Color(28, 107, 132) : (sh == 1 ? new Color(43, 104, 68) : new Color(102, 63, 144));
                 if (!_inspShapeRect.IsEmpty)
-                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspShapeRect, shapeLbl, shapeTint, fScale, _vpH, drawShadow: false);
+                    DrawEditStudioButton(sb, _inspShapeRect, shapeLbl, shapeTint, fScale);
 
                 if (!_inspMatchRect.IsEmpty)
                 {
                     string mLbl = _cfg.CustomKeys.Count >= 2 ? GardenLang.L("=ALL", "Đều") : "1:1";
-                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspMatchRect, mLbl, new Color(230, 244, 255), fScale, _vpH, drawShadow: false);
+                    DrawEditStudioButton(sb, _inspMatchRect, mLbl, new Color(42, 85, 139), fScale);
                 }
 
                 if (!_inspTidyRect.IsEmpty)
                 {
-                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspTidyRect, GardenLang.L("Align", "Xếp"), new Color(226, 255, 242), fScale, _vpH, drawShadow: false);
+                    DrawEditStudioButton(sb, _inspTidyRect, GardenLang.L("Align", "Xếp"), new Color(30, 111, 87), fScale);
                 }
 
                 if (!_inspDelRect.IsEmpty)
                 {
-                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspDelRect, GardenLang.L("Del", "Xóa"), new Color(255, 224, 220), fScale, _vpH, drawShadow: false);
+                    DrawEditStudioButton(sb, _inspDelRect, GardenLang.L("Del", "Xóa"), new Color(151, 49, 62), fScale);
                 }
             }
             else if (_editSelected == EditTarget.Toolbar && !_inspFlipSideRect.IsEmpty)
             {
                 string sideLbl = _cfg.ToolbarSide == 1 ? GardenLang.L("Left", "Trái") : GardenLang.L("Right", "Phải");
-                PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspFlipSideRect, sideLbl, new Color(228, 244, 255), fScale, _vpH, drawShadow: false);
+                DrawEditStudioButton(sb, _inspFlipSideRect, sideLbl, new Color(45, 84, 133), fScale);
             }
         }
 
@@ -2160,6 +2340,27 @@ namespace SDVMobileControls
 
             if (selected)
                 DrawOuterResizeHandle(sb, box);
+        }
+
+        private void DrawEditStudioPanel(SpriteBatch sb, Rectangle r)
+        {
+            if (r.IsEmpty) return;
+            sb.Draw(_pixel, new Rectangle(r.X + 3, r.Y + 4, r.Width, r.Height), Color.Black * 0.55f);
+            sb.Draw(_pixel, r, new Color(15, 19, 27) * 0.94f);
+            DrawRectOutline(sb, r, 1, new Color(101, 119, 145));
+        }
+
+        private void DrawEditStudioButton(SpriteBatch sb, Rectangle r, string text, Color roleColor, float scale, bool enabled = true)
+        {
+            if (r.IsEmpty) return;
+            Color fill = enabled ? roleColor : new Color(43, 49, 61);
+            sb.Draw(_pixel, new Rectangle(r.X + 2, r.Y + 3, r.Width, r.Height), Color.Black * 0.55f);
+            sb.Draw(_pixel, r, fill);
+            DrawRectOutline(sb, r, 1, Color.Lerp(fill, Color.White, enabled ? 0.38f : 0.12f));
+            int fs = Math.Max(1, _vpH / 300);
+            var shadowText = new Rectangle(r.X + 1, r.Y + 2, r.Width, r.Height);
+            DrawCenteredGameText(sb, _pixel, _bridge, text, shadowText, Color.Black * 0.78f, scale, fs);
+            DrawCenteredGameText(sb, _pixel, _bridge, text, r, enabled ? Color.White : new Color(151, 161, 177), scale, fs);
         }
 
         private void DrawToolbarActionButton(SpriteBatch sb, Rectangle r, string text, Color tint, int fontSize)

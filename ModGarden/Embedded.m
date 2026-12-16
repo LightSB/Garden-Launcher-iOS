@@ -2,13 +2,15 @@
 #import <AVFAudio/AVAudioSession.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
-#import <execinfo.h>
 #import <signal.h>
 #import <fcntl.h>
 #import <unistd.h>
 #import <string.h>
 #import <sys/sysctl.h>
 #import <sys/stat.h>
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
+#import <sys/_types/_ucontext.h>
+#endif
 #import <os/lock.h>
 #import <dlfcn.h>
 #import <ifaddrs.h>
@@ -28,6 +30,11 @@ int32_t __isPlatformVersionAtLeast(uint32_t platform, uint32_t major, uint32_t m
 // ---- Native Boot & Crash Logger (always writes to Documents/ErrorLogs/ even on instant crash!) ----
 static char gSdvBootLogPath[1024] = {0};
 static char gSdvCrashLogPath[1024] = {0};
+static char gSdvCrashJitContext[2][256];
+static volatile size_t gSdvCrashJitContextLen[2] = {0, 0};
+static volatile uint32_t gSdvCrashJitContextIdx = 0;
+static os_unfair_lock gCrashJitWriterLock = OS_UNFAIR_LOCK_INIT;
+static void sdvRefreshCrashJitContext(void);
 static char gSdvPauseFlagPath[1024] = {0};
 static char gSdvHapticFlagPath[1024] = {0};
 static char gSdvSafeAreaPath[1024] = {0};
@@ -92,7 +99,8 @@ static void sdvApplyGameDisplayLinkPauseForGarden(BOOL gardenOpen) {
     CADisplayLink *dl = gSdvGameDisplayLink;
     if (!dl) return;
     if (gardenOpen) {
-        if (gSdvBootDone && __atomic_load_n(&gSdvMultiplayerActive, __ATOMIC_RELAXED) == 0) {
+        if ((gSdvBootDone || __atomic_load_n(&gBootDisplayLinkLive, __ATOMIC_RELAXED) != 0) &&
+            __atomic_load_n(&gSdvMultiplayerActive, __ATOMIC_RELAXED) == 0) {
             if (!dl.paused) {
                 dl.paused = YES;
                 gSdvPausedGameLinkForGarden = YES;
@@ -119,7 +127,10 @@ int32_t sdv_garden_resume_seq(void) {
 __attribute__((visibility("default")))
 void sdv_register_game_display_link(void *dlPtr) {
     gSdvGameDisplayLink = dlPtr ? (__bridge CADisplayLink *)dlPtr : nil;
-    if (dlPtr) __atomic_store_n(&gBootDisplayLinkLive, 1, __ATOMIC_RELAXED);
+    if (dlPtr) {
+        __atomic_store_n(&gBootDisplayLinkLive, 1, __ATOMIC_RELAXED);
+        sdvRefreshCrashJitContext();
+    }
     if (gSdvGameDisplayLink && __atomic_load_n(&gSdvGardenOpenFlag, __ATOMIC_RELAXED) != 0) {
         dispatch_async(dispatch_get_main_queue(), ^{
             sdvApplyGameDisplayLinkPauseForGarden(__atomic_load_n(&gSdvGardenOpenFlag, __ATOMIC_RELAXED) != 0);
@@ -130,6 +141,11 @@ void sdv_register_game_display_link(void *dlPtr) {
 __attribute__((visibility("default")))
 void sdv_set_multiplayer_active(int32_t isMp) {
     __atomic_store_n(&gSdvMultiplayerActive, isMp ? 1 : 0, __ATOMIC_RELAXED);
+}
+
+__attribute__((visibility("default")))
+int32_t sdv_is_multiplayer_active(void) {
+    return __atomic_load_n(&gSdvMultiplayerActive, __ATOMIC_RELAXED);
 }
 
 // ---- Native iOS LAN IP & Clipboard Helpers + liblwjgl_lz4 C Bridge (Apple libcompression LZ4_RAW) ----
@@ -303,8 +319,18 @@ static void sdvBootLogFmt(NSString *line) {
     if (utf8) sdvBootLog(utf8);
 }
 
+static void sdvSignalWriteHex(int fd, uintptr_t value) {
+    static const char digits[] = "0123456789abcdef";
+    char hex[sizeof(uintptr_t) * 2 + 1];
+    for (size_t i = 0; i < sizeof(uintptr_t) * 2; i++) {
+        size_t shift = (sizeof(uintptr_t) * 2 - 1 - i) * 4;
+        hex[i] = digits[(value >> shift) & 0xF];
+    }
+    hex[sizeof(hex) - 1] = '\n';
+    (void)write(fd, hex, sizeof(hex));
+}
+
 static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
-    (void)ucontext;
     if (gSdvCrashHandled) {
         signal(sig, SIG_DFL);
         if (sig == SIGABRT) raise(sig);
@@ -313,8 +339,8 @@ static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
     gSdvCrashHandled = 1;
     int fd = open(gSdvCrashLogPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd >= 0) {
-        const char *hdr = "\n=== NATIVE SIGNAL CRASH ===\nSignal: ";
-        (void)write(fd, hdr, strlen(hdr));
+        static const char hdr[] = "\n=== NATIVE SIGNAL CRASH ===\nSignal: ";
+        (void)write(fd, hdr, sizeof(hdr) - 1);
         char num[32];
         int n = 0;
         int v = sig;
@@ -324,25 +350,42 @@ static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
         while (rn > 0) num[n++] = rev[--rn];
         num[n++] = '\n';
         (void)write(fd, num, (size_t)n);
+        uint32_t ctxIdx = __atomic_load_n(&gSdvCrashJitContextIdx, __ATOMIC_ACQUIRE) & 1u;
+        size_t ctxLen = __atomic_load_n(&gSdvCrashJitContextLen[ctxIdx], __ATOMIC_ACQUIRE);
+        if (ctxLen > sizeof(gSdvCrashJitContext[ctxIdx])) ctxLen = sizeof(gSdvCrashJitContext[ctxIdx]);
+        (void)write(fd, gSdvCrashJitContext[ctxIdx], ctxLen);
         if (info) {
-            const char *ah = "Fault addr (hex): 0x";
-            (void)write(fd, ah, strlen(ah));
-            uintptr_t addr = (uintptr_t)info->si_addr;
-            char hex[17];
-            const char *hd = "0123456789abcdef";
-            for (int i = 15; i >= 0; i--) { hex[15 - i] = hd[(addr >> (i * 4)) & 0xF]; }
-            hex[16] = '\n';
-            (void)write(fd, hex, 17);
+            static const char ah[] = "Fault addr (hex): 0x";
+            (void)write(fd, ah, sizeof(ah) - 1);
+            sdvSignalWriteHex(fd, (uintptr_t)info->si_addr);
         }
-        const char *bh = "Backtrace:\n";
-        (void)write(fd, bh, strlen(bh));
-        void *frames[64];
-        int count = backtrace(frames, 64);
-        if (count > 0) backtrace_symbols_fd(frames, count, fd);
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
+        ucontext_t *uc = (ucontext_t *)ucontext;
+        if (uc && uc->uc_mcontext) {
+            uintptr_t pc, lr, sp;
+#if defined(__DARWIN_OPAQUE_ARM_THREAD_STATE64) && __DARWIN_OPAQUE_ARM_THREAD_STATE64
+            pc = (uintptr_t)__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+            lr = (uintptr_t)__darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
+            sp = (uintptr_t)__darwin_arm_thread_state64_get_sp(uc->uc_mcontext->__ss);
+#else
+            pc = (uintptr_t)uc->uc_mcontext->__ss.__pc;
+            lr = (uintptr_t)uc->uc_mcontext->__ss.__lr;
+            sp = (uintptr_t)uc->uc_mcontext->__ss.__sp;
+#endif
+            (void)write(fd, "PC: 0x", 6);
+            sdvSignalWriteHex(fd, pc);
+            (void)write(fd, "LR: 0x", 6);
+            sdvSignalWriteHex(fd, lr);
+            (void)write(fd, "SP: 0x", 6);
+            sdvSignalWriteHex(fd, sp);
+        }
+#else
+        (void)ucontext;
+#endif
         uint32_t curIdx = __atomic_load_n(&gSdvRecentBootIdx, __ATOMIC_ACQUIRE);
         if (curIdx > 0) {
-            const char *rh = "Recent Boot/SMAPI Logs:\n";
-            (void)write(fd, rh, strlen(rh));
+            static const char rh[] = "Recent Boot/SMAPI Logs:\n";
+            (void)write(fd, rh, sizeof(rh) - 1);
             uint32_t total = curIdx < 16 ? curIdx : 16;
             uint32_t start = curIdx - total;
             for (uint32_t k = 0; k < total; k++) {
@@ -387,6 +430,21 @@ static NSString *sdvDeviceMachineModel(void) {
     return [NSString stringWithUTF8String:buf] ?: @"unknown";
 }
 
+static void sdvRefreshCrashJitContext(void) {
+    os_unfair_lock_lock(&gCrashJitWriterLock);
+    const char *jitBuild = getenv("GARDEN_JIT_BUILD");
+    const char *jitActive = getenv("GARDEN_JIT_ACTIVE");
+    const char *jitMode = getenv("GARDEN_JIT_MODE");
+    uint32_t nextIdx = (__atomic_load_n(&gSdvCrashJitContextIdx, __ATOMIC_RELAXED) ^ 1u) & 1u;
+    int jitLen = snprintf(gSdvCrashJitContext[nextIdx], sizeof(gSdvCrashJitContext[nextIdx]),
+        "Version: %.32s\nJIT build=%.*s active=%.*s mode=%.*s\n", [kSDVAppVersion UTF8String],
+        32, jitBuild ?: "unset", 32, jitActive ?: "unset", 96, jitMode ?: "unset");
+    size_t cleanLen = jitLen > 0 ? MIN((size_t)jitLen, sizeof(gSdvCrashJitContext[nextIdx]) - 1) : 0;
+    __atomic_store_n(&gSdvCrashJitContextLen[nextIdx], cleanLen, __ATOMIC_RELEASE);
+    __atomic_store_n(&gSdvCrashJitContextIdx, nextIdx, __ATOMIC_RELEASE);
+    os_unfair_lock_unlock(&gCrashJitWriterLock);
+}
+
 static void sdvInitBootAndCrashLogging(NSString *docsPath) {
     if (!docsPath.length) return;
     @try {
@@ -401,6 +459,9 @@ static void sdvInitBootAndCrashLogging(NSString *docsPath) {
         NSString *crashLog = [errDir stringByAppendingPathComponent:@"native-crash.log"];
         strlcpy(gSdvBootLogPath, bootCur.fileSystemRepresentation, sizeof(gSdvBootLogPath));
         strlcpy(gSdvCrashLogPath, crashLog.fileSystemRepresentation, sizeof(gSdvCrashLogPath));
+
+        // Cache environment text before installing handlers; getenv/formatting are unsafe in a signal.
+        sdvRefreshCrashJitContext();
 
         // Install Objective-C exception + POSIX signal handlers immediately
         gPrevUncaughtHandler = NSGetUncaughtExceptionHandler();
@@ -1877,6 +1938,7 @@ static UIImage *sdvMakePixelCloudImage(NSInteger variant) {
 @interface SDVBootLoadingViewController : UIViewController
 -(void)updateProgress:(double)pct stage:(NSString *)stage detail:(NSString *)detail stepIdx:(NSInteger)stepIdx elapsed:(double)elapsed;
 -(void)flushToScreenNow;
+-(NSString *)assetDecodeStatus;
 @end
 
 @implementation SDVBootLoadingViewController {
@@ -1911,6 +1973,8 @@ static UIImage *sdvMakePixelCloudImage(NSInteger variant) {
     CGSize _fxBuiltSize;
     CGFloat _shimmerBarW;
     BOOL _fxBuilt;
+    NSString *_assetDecodeStatus;
+    BOOL _loggedInitialAssets;
 }
 -(BOOL)prefersStatusBarHidden { return YES; }
 -(BOOL)prefersHomeIndicatorAutoHidden { return YES; }
@@ -2323,6 +2387,9 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
         [hintLbl.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-4.0]
     ]];
     [NSLayoutConstraint activateConstraints:cs];
+    _assetDecodeStatus = [NSString stringWithFormat:@"bg=%@ titleMain=%@ titleSub=%@",
+        bgImg.CGImage ? @"decoded" : @"missing", mainImg.CGImage ? @"decoded" : @"missing",
+        subImg.CGImage ? @"decoded" : @"missing"];
 }
 
 -(void)spawnTipSparkleAtX:(CGFloat)x {
@@ -2764,12 +2831,21 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
 }
 
 -(void)flushToScreenNow {
-    if (!self.isViewLoaded) return;
+    if (!self.isViewLoaded) [self loadViewIfNeeded];
     [self.view layoutIfNeeded];
     [_barTrack layoutIfNeeded];
     [_barFill.layer displayIfNeeded];
     [_milestoneStrip.layer displayIfNeeded];
     [CATransaction flush];
+    if (!_loggedInitialAssets) {
+        _loggedInitialAssets = YES;
+        sdvBootLogFmt([NSString stringWithFormat:@"[BOOT ASSETS] %@ | initialBounds=%@",
+            [self assetDecodeStatus], NSStringFromCGRect(self.view.bounds)]);
+    }
+}
+
+-(NSString *)assetDecodeStatus {
+    return _assetDecodeStatus ?: @"bg=pending titleMain=pending titleSub=pending";
 }
 @end
 
@@ -2815,6 +2891,28 @@ static void sdvExtInputStart(void);
 static void sdvExtInputAttachWindow(UIWindow *win);
 static void sdvExtSetGardenOpen(BOOL open);
 static void sdvExtUpdateWindowSize(CGFloat w, CGFloat h);
+
+static CGRect sdvBootLoadingBounds(UIWindow *game, UIWindowScene *scene) {
+    CGRect bounds = game ? game.frame : CGRectZero;
+    if (CGRectIsEmpty(bounds) && scene) bounds = scene.coordinateSpace.bounds;
+    if (CGRectIsEmpty(bounds)) bounds = UIScreen.mainScreen.bounds;
+    return bounds;
+}
+
+static void sdvSyncBootLoadingWindowToScene(UIWindowScene *scene) {
+    SDVGardenGestureHost *host = gSdvGardenHost;
+    SDVPassThroughWindow *loading = host.loadingWindow;
+    if (!loading || !host.loadingVC || host.bootLoadingDismissed) return;
+    if (loading.windowScene != scene) loading.windowScene = scene;
+    loading.frame = sdvBootLoadingBounds(nil, scene);
+    loading.windowLevel = UIWindowLevelStatusBar + 1;
+    [host.loadingVC loadViewIfNeeded];
+    host.loadingVC.view.frame = loading.bounds;
+    loading.hidden = NO;
+    [loading setNeedsLayout];
+    [loading layoutIfNeeded];
+    [host.loadingVC flushToScreenNow];
+}
 
 // ---- Native UIWindowSceneDelegate for iOS 14 – iOS 26 & iOS 27 Mandatory Scene Lifecycle ----
 @interface SDVKeyboardAlertWindow : UIWindow
@@ -2869,6 +2967,7 @@ static void sdvExtUpdateWindowSize(CGFloat w, CGFloat h);
             if (!bestGameWin.isKeyWindow) {
                 [bestGameWin makeKeyAndVisible];
             }
+            sdvSyncBootLoadingWindowToScene(ws);
             return;
         }
 
@@ -2882,7 +2981,10 @@ static void sdvExtUpdateWindowSize(CGFloat w, CGFloat h);
                 ![dw isKindOfClass:SDVPassThroughWindow.class] &&
                 ![dw isKindOfClass:SDVKeyboardAlertWindow.class]) {
                 BOOL needsAdopt = (dw.windowScene != ws || dw.hidden || self.window != dw || self.placeholderWindow != nil);
-                if (!needsAdopt) return;
+                if (!needsAdopt) {
+                    sdvSyncBootLoadingWindowToScene(ws);
+                    return;
+                }
                 if (dw.windowScene != ws) {
                     dw.windowScene = ws;
                     dw.frame = ws.coordinateSpace.bounds;
@@ -2895,6 +2997,7 @@ static void sdvExtUpdateWindowSize(CGFloat w, CGFloat h);
                     self.placeholderWindow = nil;
                 }
                 sdvBootLog("[SCENE] Adopted AppDelegate.window onto UIWindowScene");
+                sdvSyncBootLoadingWindowToScene(ws);
                 return;
             }
         }
@@ -3408,25 +3511,43 @@ static BOOL sdvIsSystemOverlayWindow(UIWindow *w) {
     }
     UIWindow *game = [self gameWindow];
     UIWindowScene *ws = game.windowScene ?: [self primaryWindowScene];
-    if (!game && !ws) return;
 
-    CGRect bounds = (game && !CGRectIsEmpty(game.frame)) ? game.frame : (ws ? ws.coordinateSpace.bounds : CGRectZero);
+    CGRect bounds = sdvBootLoadingBounds(game, ws);
     SDVPassThroughWindow *lw = ws
         ? [[SDVPassThroughWindow alloc] initWithWindowScene:ws]
         : [[SDVPassThroughWindow alloc] initWithFrame:bounds];
     if (!CGRectIsEmpty(bounds)) lw.frame = bounds;
     lw.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     lw.backgroundColor = rgb(0x161D3E);
-    lw.windowLevel = UIWindowLevelNormal + 4;
+    lw.windowLevel = UIWindowLevelStatusBar + 1;
     lw.userInteractionEnabled = NO;
     lw.interactiveView = nil;
 
     SDVBootLoadingViewController *vc = [SDVBootLoadingViewController new];
     lw.rootViewController = vc;
+    [vc loadViewIfNeeded];
+    vc.view.frame = lw.bounds;
     lw.hidden = NO; // Never call makeKeyAndVisible so game/scene keyWindow is untouched!
     self.loadingWindow = lw;
     self.loadingVC = vc;
-    sdvBootLog("[BOOT 6] Native startup loading screen displayed");
+    [lw setNeedsLayout];
+    [lw layoutIfNeeded];
+    [vc flushToScreenNow];
+    sdvBootLogFmt([NSString stringWithFormat:
+        @"[BOOT 6] Native startup loading screen displayed | bounds=%@ scene=%@ level=%.0f %@",
+        NSStringFromCGRect(lw.frame), ws.session.persistentIdentifier ?: @"none", lw.windowLevel,
+        [vc assetDecodeStatus]]);
+
+    // Give the first splash frame one presentation turn before boot work blocks the main thread.
+    // A live game display link must never be re-entered through a nested run loop.
+    if (__atomic_load_n(&gBootDisplayLinkLive, __ATOMIC_RELAXED) == 0 && !gBootInRunLoopPump) {
+        gBootInRunLoopPump = YES;
+        @try {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.016, false);
+        } @finally {
+            gBootInRunLoopPump = NO;
+        }
+    }
 
     if (!self.bootPollTimer) {
         __weak typeof(self) weakSelf = self;
@@ -3816,10 +3937,12 @@ static BOOL sdvIsSystemOverlayWindow(UIWindow *w) {
         pill.alpha = 1.0;
         pill.transform = CGAffineTransformIdentity;
     } completion:^(BOOL finished) {
+        (void)finished;
         [UIView animateWithDuration:0.35 delay:holdSec options:UIViewAnimationOptionCurveEaseIn animations:^{
             pill.alpha = 0.0;
             pill.transform = CGAffineTransformMakeTranslation(0, 8);
         } completion:^(BOOL done) {
+            (void)done;
             if (self.toastWindow == tw) {
                 self.toastWindow.hidden = YES;
                 self.toastWindow = nil;
@@ -3892,10 +4015,12 @@ static BOOL sdvIsSystemOverlayWindow(UIWindow *w) {
         pill.alpha = 1.0;
         pill.transform = CGAffineTransformIdentity;
     } completion:^(BOOL finished) {
+        (void)finished;
         [UIView animateWithDuration:0.35 delay:(critical ? 8.0 : 5.5) options:UIViewAnimationOptionCurveEaseIn animations:^{
             pill.alpha = 0.0;
             pill.transform = CGAffineTransformMakeTranslation(0, -10);
         } completion:^(BOOL done) {
+            (void)done;
             if (self.toastWindow == tw) {
                 self.toastWindow.hidden = YES;
                 self.toastWindow = nil;
@@ -4089,6 +4214,10 @@ static void sdvBootPumpMainThreadNow(BOOL forceFlush) {
 __attribute__((visibility("default")))
 void sdv_boot_report(int32_t pctInt, const char *stageUtf8, const char *detailUtf8, int32_t stepIdx) {
     if (gSdvBootDone) return;
+    static volatile int32_t gJitCtxRefreshedOnBoot = 0;
+    if (!__atomic_exchange_n(&gJitCtxRefreshedOnBoot, 1, __ATOMIC_RELAXED)) {
+        sdvRefreshCrashJitContext();
+    }
     @autoreleasepool {
         double p = (double)pctInt / 100.0;
         if (p < 0.01) p = 0.01;

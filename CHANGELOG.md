@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.12] — 2026-12-16
+
+- Fixed shader lighting (MGFX9 LEB128 + VerticalToolbar SpriteBatch), black loading screens; full launch exception logs.
+- Restored Bug Report tab: images only, up to 3 photos + ZIP logs → Discord Forum #bug-reports.
+- Garden Menu: auto-pause, responsive sidebar; fixed trailing Toggle/Delete buttons for long Mod Library names.
+- Edit Layout: higher-contrast buttons, 1-tap Auto-Arrange, uniform auto-added PC mod key sizes.
+
+---
+
 ## [3.0.11] — 2026-12-16
 
 - **ARM64 JIT & TXM Startup Fixes**:

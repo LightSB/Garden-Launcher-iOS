@@ -17,7 +17,7 @@ using StardewValley.Tools;
 
 namespace SDVMobileControls
 {
-    internal sealed partial class MobileControlsEngine
+    internal sealed partial class MobileControlsEngine : IDisposable
     {
         private readonly MobileConfig _cfg;
         private readonly IMonitor _monitor;
@@ -88,6 +88,8 @@ namespace SDVMobileControls
 
         // Stardew-Pixel Multi-Slot Save Menu Modal (replaces legacy MODS drawer — zero old SDViOS controls!)
         private bool _saveMenuOpen;
+        private bool _overlayPausedGame;
+        private bool _priorPausedBeforeOverlay;
         private int _saveSelectedIdx;
         private int _saveScrollIdx;
         private int _saveSwipeTouchId = -1;
@@ -479,6 +481,7 @@ namespace SDVMobileControls
         private Rectangle _editToolbarRect;
         private Rectangle _editBarMoveBtnRect;
         private Rectangle _editAddKeyBtnRect;
+        private Rectangle _editAutoBtnRect;
         private Rectangle _editMagnetBtnRect;
         private Rectangle _editUndoBtnRect;
         private Rectangle _editResetBtnRect;
@@ -580,11 +583,21 @@ namespace SDVMobileControls
 
         internal LanCoopHelper LanCoop => _lanCoop;
 
+        public void Dispose()
+        {
+            if (_editMode) ExitEditLayoutMode();
+            if (_saveMenuOpen) CloseSaveMenu();
+            RestoreOverlayPause();
+            ResetGameplayState();
+            _lanCoop.StopScan();
+        }
+
         public void OnReturnedToTitle()
         {
             _lanCoop.StopScan();
             if (_editMode) ExitEditLayoutMode();
             if (_saveMenuOpen) CloseSaveMenu(flushExternal: false);
+            RestoreOverlayPause();
             SetGuiHidden(false);
             ResetGameplayState();
             ResetMenuTapState();
@@ -638,8 +651,8 @@ namespace SDVMobileControls
 
         private bool _wasInArcadeMinigame;
         public MobileControlMode CurrentMode => EffectiveMode;
-        public bool IsPureGamepadMode => _cfg.PureGamepadMode;
-        public bool IsMobileModeActive => !_cfg.PureGamepadMode && _cfg.Mode != MobileControlMode.VirtualGamepad;
+        public bool IsPureGamepadMode => _cfg.PureGamepadMode && !_editMode && !_saveMenuOpen;
+        public bool IsMobileModeActive => _editMode || _saveMenuOpen || (!_cfg.PureGamepadMode && _cfg.Mode != MobileControlMode.VirtualGamepad);
 
         public static bool IsPlayableEventActive()
         {
@@ -834,6 +847,9 @@ namespace SDVMobileControls
                 return false;
             if (!Context.IsWorldReady || Game1.player == null || Game1.currentLocation == null)
                 return false;
+            // Overlay input and drawing must keep running while the overlay owns the pause.
+            if (_editMode || _saveMenuOpen)
+                return true;
             if (Game1.activeClickableMenu != null || IsBlockingCutsceneActive() || Game1.dialogueUp || Game1.paused)
                 return false;
             if (Game1.currentMinigame != null && MobileMinigamePad.DetectCurrentArcadeMinigame() == MobileMinigamePad.ArcadeKind.None)
@@ -1331,6 +1347,36 @@ namespace SDVMobileControls
             return MeleeWeapon.defenseCooldown > 0;
         }
 
+        private void RestoreOverlayPause()
+        {
+            if (!_overlayPausedGame) return;
+            _overlayPausedGame = false;
+            if (!Context.IsWorldReady) return;
+            Game1.paused = _priorPausedBeforeOverlay;
+            try { GameRunner.instance?.ResetElapsedTime(); } catch { }
+        }
+
+        private void UpdateOverlayPauseState(bool nativeGardenOpen)
+        {
+            if (!Context.IsWorldReady)
+            {
+                _overlayPausedGame = false;
+                return;
+            }
+            bool wantOverlayPause = !Context.IsMultiplayer && (nativeGardenOpen || _editMode || _saveMenuOpen);
+            if (wantOverlayPause)
+            {
+                if (!_overlayPausedGame)
+                {
+                    _priorPausedBeforeOverlay = Game1.paused;
+                    _overlayPausedGame = true;
+                }
+                Game1.paused = true;
+            }
+            else
+                RestoreOverlayPause();
+        }
+
         public void OnUpdateTickedGlobal()
         {
             _cfg.PollReload();
@@ -1338,6 +1384,7 @@ namespace SDVMobileControls
             {
                 ComputeLayout(force: true);
             }
+            PollPendingEditLayoutFlag();
             ApplyLiveUiScaleAndWeather();
             try { _lanCoop.TickGlobal(); } catch { }
 
@@ -1393,6 +1440,7 @@ namespace SDVMobileControls
             _bridge?.SyncMenuFrameThrottling(_cfg.MenuFps30);
             ModEntry.SyncNativeMultiplayerFlag(Context.IsMultiplayer);
             bool nativeGardenOpen = ModEntry.IsNativeGardenOpen();
+            UpdateOverlayPauseState(nativeGardenOpen);
             if (nativeGardenOpen)
             {
                 // In Multiplayer Co-op the CADisplayLink keeps ticking for network sync; suppress hidden OpenGL draw behind Mod Garden!
@@ -1872,6 +1920,26 @@ namespace SDVMobileControls
                 return;
             ComputeLayout();
 
+            // ---- Dedicated Interactive Edit Layout Mode ----
+            if (_editMode)
+            {
+                ClearCustomButtonTouches();
+                UpdateEditLayoutTouches(TouchPanel.GetState());
+                ApplyToPad(pad, Vector2.Zero, false, false, false);
+                return;
+            }
+
+            // ---- Dedicated Stardew-Pixel Multi-Slot Save Menu Modal ----
+            if (_saveMenuOpen)
+            {
+                ClearCustomButtonTouches();
+                ResetGameplayState();
+                double smNow = gameTime != null ? gameTime.TotalGameTime.TotalSeconds : Environment.TickCount64 / 1000.0;
+                UpdateSaveMenuTouches(pad, br, TouchPanel.GetState(), smNow);
+                ApplyToPad(pad, Vector2.Zero, false, false, false);
+                return;
+            }
+
             // ---- Dedicated Auto Arcade Pad for PC Minigames (Prairie King, Junimo Kart, Crane Game, Fair Slingshot/Fishing, Pirate Darts) ----
             var arcadeKind = MobileMinigamePad.DetectCurrentArcadeMinigame();
             if (arcadeKind != MobileMinigamePad.ArcadeKind.None)
@@ -1906,26 +1974,6 @@ namespace SDVMobileControls
             }
             _wasInArcadeMinigame = false;
             _minigamePad.Reset();
-
-            // ---- Dedicated Interactive Edit Layout Mode ----
-            if (_editMode)
-            {
-                ClearCustomButtonTouches();
-                UpdateEditLayoutTouches(TouchPanel.GetState());
-                ApplyToPad(pad, Vector2.Zero, false, false, false);
-                return;
-            }
-
-            // ---- Dedicated Stardew-Pixel Multi-Slot Save Menu Modal ----
-            if (_saveMenuOpen)
-            {
-                ClearCustomButtonTouches();
-                ResetGameplayState();
-                double smNow = gameTime != null ? gameTime.TotalGameTime.TotalSeconds : Environment.TickCount64 / 1000.0;
-                UpdateSaveMenuTouches(pad, br, TouchPanel.GetState(), smNow);
-                ApplyToPad(pad, Vector2.Zero, false, false, false);
-                return;
-            }
 
             TickCustomButtonPulses();
             if (_cfg.VerticalToolbar)
@@ -3778,17 +3826,17 @@ namespace SDVMobileControls
             ComputeLayout();
             SyncCustomUiTheme();
 
-            if (MobileMinigamePad.DetectCurrentArcadeMinigame() != MobileMinigamePad.ArcadeKind.None)
+            if (_editMode)
+            {
+                DrawEditLayoutOverlay(sb);
+                return;
+            }
+
+            if (!_saveMenuOpen && MobileMinigamePad.DetectCurrentArcadeMinigame() != MobileMinigamePad.ArcadeKind.None)
             {
                 if (!_gamepadHideHud)
                     _minigamePad.Draw(sb, _pixel, _circle, _ring, _bridge, _vpW, _vpH,
                         ComputeSafeLeftPx(), ComputeSafeTopPx(), ComputeSafeRightPx());
-                return;
-            }
-
-            if (_editMode)
-            {
-                DrawEditLayoutOverlay(sb);
                 return;
             }
 
@@ -4411,14 +4459,14 @@ namespace SDVMobileControls
             _saveUpBtnRect = new Rectangle(_saveListRect.Right + sBtnGap, sListTop, sScrollW, sHalfScrollH);
             _saveDnBtnRect = new Rectangle(_saveListRect.Right + sBtnGap, sListTop + sHalfScrollH + sBtnGap, sScrollW, sListH - sHalfScrollH - sBtnGap);
 
-            // 4. Movable / Top<->Bottom flippable Edit Layout toolbar (Move/Flip + +Key / MAG / Undo / Reset / Cancel / Save)
+            // 4. Movable / Top<->Bottom flippable Edit Layout toolbar (Move/Flip / +Key / Auto / MAG / Undo / Reset / Cancel / Save)
             int ebH = (int)GardenLang.ClampFloat(unit * 0.062f, 34f, unit * 0.084f);
             int ebW = (int)(ebH * 1.82f);
             int ebShortW = (int)(ebH * 1.62f);
             int ebMoveW = (int)(ebH * 1.52f);
             int ebGap = Math.Max(5, ebH / 7);
             int pad = Math.Max(7, ebH / 5);
-            int totalW = ebMoveW + ebShortW * 2 + ebW * 4 + ebGap * 6 + pad * 2;
+            int totalW = ebMoveW + ebShortW * 3 + ebW * 4 + ebGap * 7 + pad * 2;
             int maxAvailW = Math.Max(280, _vpW - _safeLeftPx - _safeRightPx - 16);
             if (totalW > maxAvailW)
             {
@@ -4428,7 +4476,7 @@ namespace SDVMobileControls
                 ebMoveW = Math.Max(38, (int)(ebMoveW * sc));
                 ebGap = Math.Max(3, (int)(ebGap * sc));
                 pad = Math.Max(4, (int)(pad * sc));
-                totalW = ebMoveW + ebShortW * 2 + ebW * 4 + ebGap * 6 + pad * 2;
+                totalW = ebMoveW + ebShortW * 3 + ebW * 4 + ebGap * 7 + pad * 2;
             }
             int totalH = ebH + pad * 2;
             int minTbX = Math.Max(6, _safeLeftPx + 4);
@@ -4440,6 +4488,7 @@ namespace SDVMobileControls
             int bx = tbX + pad;
             _editBarMoveBtnRect = new Rectangle(bx, tbY + pad, ebMoveW, ebH); bx += ebMoveW + ebGap;
             _editAddKeyBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
+            _editAutoBtnRect    = new Rectangle(bx, tbY + pad, ebShortW, ebH); bx += ebShortW + ebGap;
             _editMagnetBtnRect  = new Rectangle(bx, tbY + pad, ebShortW, ebH); bx += ebShortW + ebGap;
             _editUndoBtnRect    = new Rectangle(bx, tbY + pad, ebShortW, ebH); bx += ebShortW + ebGap;
             _editResetBtnRect   = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
@@ -4600,6 +4649,22 @@ namespace SDVMobileControls
             float sx = (world.X - Game1.viewport.X) * (_vpW / (float)Math.Max(1, Game1.viewport.Width));
             float sy = (world.Y - Game1.viewport.Y) * (_vpH / (float)Math.Max(1, Game1.viewport.Height));
             return new Vector2(sx, sy);
+        }
+
+        private void GetMenuPillNormalizedSize(out float normW, out float normH)
+        {
+            float sc = _cfg.EffectivePcKeyScale;
+            Rectangle pill = !_btnBagRect.IsEmpty ? _btnBagRect
+                : !_btnMapRect.IsEmpty ? _btnMapRect
+                : !_btnQuestRect.IsEmpty ? _btnQuestRect
+                : !_btnKeyRect.IsEmpty ? _btnKeyRect : Rectangle.Empty;
+            float unit = Math.Min(Math.Min(_vpW, _vpH), _vpW * 0.56f);
+            int h = !pill.IsEmpty ? pill.Height
+                : !_btnCollapseRect.IsEmpty ? _btnCollapseRect.Height
+                : (int)GardenLang.ClampFloat(unit * 0.056f * Math.Clamp(_cfg.HudScale, 0.65f, 1.50f), 22f, unit * 0.115f);
+            int w = !pill.IsEmpty ? pill.Width : (int)(h * 1.85f);
+            normW = w / (Math.Max(1, _vpW) * sc);
+            normH = h / (Math.Max(1, _vpH) * sc);
         }
 
         private void EnsureTextures(GraphicsDevice gd)

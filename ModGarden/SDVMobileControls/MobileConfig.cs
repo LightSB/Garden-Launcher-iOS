@@ -139,8 +139,8 @@ namespace SDVMobileControls
         public int KeyCode { get; set; } = 80; // Keys.P
         public float X { get; set; } = 0.84f;
         public float Y { get; set; } = 0.05f;
-        public float W { get; set; } = 0.068f;
-        public float H { get; set; } = 0.105f;
+        public float W { get; set; } = 0.052f;
+        public float H { get; set; } = 0.056f;
         public int Shape { get; set; } = 0; // 0 = Rectangle, 1 = Square (locked 1:1), 2 = Circle (locked 1:1)
     }
 
@@ -239,7 +239,7 @@ namespace SDVMobileControls
 
         public int EffectivePcKeyStyle => PcKeySyncHud ? HudStyle : PcKeyStyle;
         public float EffectivePcKeyOpacity => PcKeySyncHud ? HudOpacity : PcKeyOpacity;
-        public float EffectivePcKeyScale => Math.Clamp(PcKeyScale, 0.65f, 1.50f);
+        public float EffectivePcKeyScale => Math.Clamp(PcKeySyncHud ? HudScale : PcKeyScale, 0.65f, 1.50f);
         public Microsoft.Xna.Framework.Color HudColorParsed => ParseHexColor(HudColorHex, new Microsoft.Xna.Framework.Color(107, 68, 35));
         public Microsoft.Xna.Framework.Color EffectivePcKeyColorParsed => PcKeySyncHud
             ? HudColorParsed
@@ -416,7 +416,7 @@ namespace SDVMobileControls
             Revision++;
         }
 
-        public CustomKeyButton AddCustomKey(string label, int keyCode, int anchorKeyId = -1, bool save = true)
+        public CustomKeyButton AddCustomKey(string label, int keyCode, int anchorKeyId = -1, float defaultW = 0.052f, float defaultH = 0.056f, bool save = true, int viewportW = 0, int viewportH = 0)
         {
             if (CustomKeys.Count >= 16)
                 return null;
@@ -431,19 +431,48 @@ namespace SDVMobileControls
             if (anchor == null && CustomKeys.Count > 0)
                 anchor = CustomKeys[CustomKeys.Count - 1];
 
-            float defW = anchor != null ? Math.Clamp(anchor.W, 0.025f, 0.35f) : 0.068f;
-            float defH = anchor != null ? Math.Clamp(anchor.H, 0.045f, 0.45f) : 0.105f;
-            int defShape = anchor != null ? Math.Clamp(anchor.Shape, 0, 2) : 0;
+            // Explicit fitted-menu sizes may be below the manual resize minima.
+            float defW = Math.Clamp(defaultW, 0.001f, 0.35f);
+            float defH = Math.Clamp(defaultH, 0.001f, 0.45f);
+            float sc = EffectivePcKeyScale;
+            float effW = defW * sc;
+            float effH = defH * sc;
+            // X/Y store the unscaled rectangle; scaling expands around its center.
+            float scaleOffsetX = (defW - effW) * 0.5f;
+            float scaleOffsetY = (defH - effH) * 0.5f;
 
             bool IsSpotFree(float cx, float cy)
             {
-                if (cx < 0.03f || cy < 0.05f || cx + defW > 0.96f || cy + defH > 0.93f)
+                float left = cx + scaleOffsetX;
+                float top = cy + scaleOffsetY;
+                if (left < 0.03f || top < 0.05f || left + effW > 0.96f || top + effH > 0.93f)
                     return false;
                 for (int i = 0; i < CustomKeys.Count; i++)
                 {
                     var o = CustomKeys[i];
-                    if (Math.Abs((cx + defW * 0.5f) - (o.X + o.W * 0.5f)) < (defW + o.W) * 0.46f &&
-                        Math.Abs((cy + defH * 0.5f) - (o.Y + o.H * 0.5f)) < (defH + o.H) * 0.46f)
+                    float ow = o.W * sc;
+                    float oh = o.H * sc;
+                    float ocx = o.X + o.W * 0.5f;
+                    float ocy = o.Y + o.H * 0.5f;
+                    if (viewportW > 0 && viewportH > 0)
+                    {
+                        // Match rendered geometry after a rotation, including locked square/circle sides.
+                        bool locked = o.Shape == 1 || o.Shape == 2;
+                        float baseW = locked ? Math.Max(36f, o.H * viewportH) : Math.Max(1f, o.W * viewportW);
+                        float baseH = locked ? baseW : Math.Max(1f, o.H * viewportH);
+                        int width = Math.Max(locked ? 32 : 1, (int)Math.Round(baseW * sc));
+                        int height = Math.Max(locked ? 32 : 1, (int)Math.Round(baseH * sc));
+                        int centerX = (int)Math.Round(o.X * viewportW + baseW * 0.5f);
+                        int centerY = (int)Math.Round(o.Y * viewportH + baseH * 0.5f);
+                        int existingLeft = Math.Clamp(centerX - width / 2, 2, Math.Max(2, viewportW - width - 2));
+                        int existingTop = Math.Clamp(centerY - height / 2, 2, Math.Max(2, viewportH - height - 2));
+                        ow = width / (float)viewportW;
+                        oh = height / (float)viewportH;
+                        ocx = (existingLeft + width * 0.5f) / viewportW;
+                        ocy = (existingTop + height * 0.5f) / viewportH;
+                    }
+                    if (Math.Abs((cx + defW * 0.5f) - ocx) < (effW + ow) * 0.5f + 0.006f &&
+                        Math.Abs((cy + defH * 0.5f) - ocy) < (effH + oh) * 0.5f + 0.008f)
                         return false;
                 }
                 return true;
@@ -453,17 +482,17 @@ namespace SDVMobileControls
             float y = 0.16f;
             bool found = false;
 
-            // Smart magnetic neighbor spawn: place right next to selected/last PC key with matching size & shape!
+            // Spawn beside the selected key while checking the visible, scaled rectangles.
             if (anchor != null)
             {
                 float gapX = 0.012f;
                 float gapY = 0.018f;
                 float[,] candidates = new float[,]
                 {
-                    { anchor.X + anchor.W + gapX, anchor.Y },
-                    { anchor.X, anchor.Y + anchor.H + gapY },
-                    { anchor.X - defW - gapX, anchor.Y },
-                    { anchor.X, anchor.Y - defH - gapY }
+                    { anchor.X + anchor.W * (1f + sc) * 0.5f + gapX - scaleOffsetX, anchor.Y },
+                    { anchor.X, anchor.Y + anchor.H * (1f + sc) * 0.5f + gapY - scaleOffsetY },
+                    { anchor.X + anchor.W * (1f - sc) * 0.5f - effW - gapX - scaleOffsetX, anchor.Y },
+                    { anchor.X, anchor.Y + anchor.H * (1f - sc) * 0.5f - effH - gapY - scaleOffsetY }
                 };
                 for (int ci = 0; ci < 4; ci++)
                 {
@@ -479,21 +508,22 @@ namespace SDVMobileControls
 
             if (!found)
             {
-                for (int slot = 0; slot < 16; slot++)
+                for (float top = 0.08f; top + effH <= 0.93f && !found; top += effH + 0.025f)
                 {
-                    int col = slot % 4;
-                    int row = slot / 4;
-                    float cx = Math.Clamp(0.56f + col * (defW + 0.015f), 0.05f, 0.90f);
-                    float cy = Math.Clamp(0.16f + row * (defH + 0.025f), 0.08f, 0.84f);
-                    if (IsSpotFree(cx, cy))
+                    for (float left = 0.05f; left + effW <= 0.96f; left += effW + 0.015f)
                     {
+                        float cx = left - scaleOffsetX;
+                        float cy = top - scaleOffsetY;
+                        if (!IsSpotFree(cx, cy)) continue;
                         x = cx;
                         y = cy;
+                        found = true;
                         break;
                     }
                 }
             }
 
+            if (!found) return null;
             string cleanLabel = SanitizeLabel(label);
             var btn = new CustomKeyButton
             {
@@ -504,7 +534,7 @@ namespace SDVMobileControls
                 Y = y,
                 W = defW,
                 H = defH,
-                Shape = defShape
+                Shape = 0
             };
             CustomKeys.Add(btn);
             if (save) Save();
@@ -860,10 +890,11 @@ namespace SDVMobileControls
                 Id = id,
                 Label = SanitizeLabel(parts[1]),
                 KeyCode = kc,
-                X = ParseFloat(parts[3], 0.80f, 0.0f, 0.95f),
-                Y = ParseFloat(parts[4], 0.15f, 0.0f, 0.92f),
-                W = ParseFloat(parts[5], 0.068f, 0.025f, 0.35f),
-                H = ParseFloat(parts[6], 0.105f, 0.045f, 0.45f),
+                X = ParseFloat(parts[3], 0.80f, 0.0f, 1.0f),
+                Y = ParseFloat(parts[4], 0.15f, 0.0f, 1.0f),
+                // Fitted menu pills can be smaller than the manual resize minima.
+                W = ParseFloat(parts[5], 0.052f, shape == 0 ? 0.001f : 0.025f, 0.35f),
+                H = ParseFloat(parts[6], 0.056f, shape == 0 ? 0.001f : 0.045f, 0.45f),
                 Shape = shape
             });
         }
@@ -959,7 +990,8 @@ namespace SDVMobileControls
 
                 foreach (var b in CustomKeys)
                 {
-                    sb.AppendLine($"ckey={b.Id}|{SanitizeLabel(b.Label)}|{b.KeyCode}|{F(b.X)}|{F(b.Y)}|{F(b.W)}|{F(b.H)}|{Math.Clamp(b.Shape, 0, 2)}");
+                    // Preserve fitted pill dimensions and positions across a save/reload.
+                    sb.AppendLine($"ckey={b.Id}|{SanitizeLabel(b.Label)}|{b.KeyCode}|{b.X.ToString("R", CultureInfo.InvariantCulture)}|{b.Y.ToString("R", CultureInfo.InvariantCulture)}|{b.W.ToString("R", CultureInfo.InvariantCulture)}|{b.H.ToString("R", CultureInfo.InvariantCulture)}|{Math.Clamp(b.Shape, 0, 2)}");
                 }
 
                 string tmpPath = _path + ".tmp";

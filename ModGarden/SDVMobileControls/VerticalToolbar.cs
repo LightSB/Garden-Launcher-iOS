@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input.Touch;
@@ -14,6 +15,18 @@ namespace SDVMobileControls
     /// </summary>
     internal sealed class VerticalToolbar
     {
+        private const BindingFlags SpriteBatchFieldFlags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        private static readonly FieldInfo SpriteBatchSortModeField = typeof(SpriteBatch).GetField("_sortMode", SpriteBatchFieldFlags)
+            ?? typeof(SpriteBatch).GetField("sortMode", SpriteBatchFieldFlags);
+        private static readonly FieldInfo SpriteBatchEffectField = typeof(SpriteBatch).GetField("_effect", SpriteBatchFieldFlags)
+            ?? typeof(SpriteBatch).GetField("effect", SpriteBatchFieldFlags);
+        private static readonly FieldInfo SpriteBatchTransformMatrixField = typeof(SpriteBatch).GetField("_transformMatrix", SpriteBatchFieldFlags)
+            ?? typeof(SpriteBatch).GetField("matrix", SpriteBatchFieldFlags)
+            ?? typeof(SpriteBatch).GetField("transformMatrix", SpriteBatchFieldFlags);
+        // v3 MonoGame stores Begin's transform on SpriteEffect rather than SpriteBatch.
+        private static readonly FieldInfo SpriteBatchSpriteEffectField = typeof(SpriteBatch).GetField("_spriteEffect", SpriteBatchFieldFlags);
+        private static readonly FieldInfo SpriteEffectTransformMatrixField = SpriteBatchSpriteEffectField?.FieldType
+            .GetField("<TransformMatrix>k__BackingField", SpriteBatchFieldFlags);
         private static readonly Rectangle ToolbarFrameSrc = new Rectangle(0, 256, 60, 60);
         private static readonly RasterizerState ScissorRasterizer = new RasterizerState
         {
@@ -362,6 +375,20 @@ namespace SDVMobileControls
             SamplerState prevSampler = (gd?.SamplerStates != null) ? (gd.SamplerStates[0] ?? SamplerState.PointClamp) : SamplerState.PointClamp;
             DepthStencilState prevDepth = gd?.DepthStencilState;
             RasterizerState prevRaster = gd?.RasterizerState;
+            SpriteSortMode prevSortMode = SpriteSortMode.Deferred;
+            Effect prevEffect = null;
+            Matrix? prevMatrix = null;
+            try
+            {
+                if (SpriteBatchSortModeField?.GetValue(sb) is SpriteSortMode sortMode)
+                    prevSortMode = sortMode;
+                prevEffect = SpriteBatchEffectField?.GetValue(sb) as Effect;
+                object matrixOwner = SpriteBatchTransformMatrixField != null ? sb : SpriteBatchSpriteEffectField?.GetValue(sb);
+                FieldInfo matrixField = SpriteBatchTransformMatrixField ?? SpriteEffectTransformMatrixField;
+                if (matrixOwner != null && matrixField?.GetValue(matrixOwner) is Matrix matrix)
+                    prevMatrix = matrix;
+            }
+            catch { }
             bool endedOrig = false;
             bool customBatch = false;
             if (gd != null)
@@ -404,7 +431,7 @@ namespace SDVMobileControls
                             try
                             {
                                 gd.ScissorRectangle = prevScissor;
-                                sb.Begin(SpriteSortMode.Deferred, prevBlend, prevSampler, prevDepth, prevRaster);
+                                sb.Begin(prevSortMode, prevBlend, prevSampler, prevDepth, prevRaster, prevEffect, prevMatrix);
                                 endedOrig = false;
                             }
                             catch { }
@@ -487,7 +514,7 @@ namespace SDVMobileControls
                     {
                         if (customBatch) sb.End();
                         gd.ScissorRectangle = prevScissor;
-                        sb.Begin(SpriteSortMode.Deferred, prevBlend, prevSampler, prevDepth, prevRaster);
+                        sb.Begin(prevSortMode, prevBlend, prevSampler, prevDepth, prevRaster, prevEffect, prevMatrix);
                     }
                     catch { }
                 }

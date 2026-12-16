@@ -8,11 +8,13 @@
 #import <sys/socket.h>
 #import <netinet/in.h>
 #import <unistd.h>
+#import <dlfcn.h>
 #import "History.m"
 #import "UiConfig.m"
 #import "AppleTheme.m"
 #import "RamMonitor.m"
 #import "SaveManager.m"
+#import "BugReport.m"
 
 static NSString *const kSDVKofiDonateURL = @"https://ko-fi.com/gardenlc/";
 static NSString *const kSDVBugReportURL  = @"https://github.com/hanprm9-dot/Garden-Launcher-iOS/issues/new/choose";
@@ -839,11 +841,13 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 
 @implementation Home {
     UIVisualEffectView *_sidebar;
+    NSLayoutConstraint *_sidebarWidthConstraint;
     UIStackView *_sidebarTabs;
     UILabel *_statusLabel;
     UILabel *_navTitleLabel;
     UIScrollView *_scroll;
     UIStackView *_pane;
+    SDVBugReportViewController *_bugTabVC;
     UIView *_veil;
 
     // 0 = Cài Mod, 1 = Thư viện, 2 = File Save, 3 = Hiệu năng & Nút, 4 = Co-op LAN, 5 = Hướng dẫn, 6 = Báo lỗi, 7 = Credit
@@ -905,6 +909,10 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     time_t _consoleLastMtime;
     NSString *_consoleRawCache;
     UILabel *_verPillLabel;
+#ifdef GARDEN_IN_GAME
+    UILabel *_pausePillLabel;
+    SDVAppleButton *_resumeIconBtn;
+#endif
     SDVAppleButton *_langPillBtn;
     UILabel *_sidebarHintLbl;
     SDVAppleButton *_closeBtn;
@@ -921,6 +929,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     UILabel *_hudPreviewMetaLbl;
     NSMutableDictionary<NSNumber *, SDVAnimatedIconBadge *> *_sidebarBadges;
     NSMutableDictionary<NSNumber *, UILabel *> *_sidebarTitles;
+    NSMutableDictionary<NSNumber *, UIView *> *_sidebarAccents;
     UIView *_consoleLiveDot;
 }
 
@@ -934,12 +943,22 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 
 -(void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self updateSidebarChrome];
     if (_root.path.length) {
         sdvMarkHotPatchBootSucceeded(_root.path);
         _uiCfg = [SDVUiConfig loadFromDocuments:_root.path];
         _mobileCfg = [SDVMobileCtrlConfig loadFromDocuments:_root.path];
         _savesList = sdvListSaves(_root.path);
         if (_pane) [self renderAll:NO];
+    }
+}
+
+-(void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = CGRectGetWidth(self.view.bounds);
+    CGFloat sidebarWidth = width < 700.0 ? 176.0 : (width < 960.0 ? 196.0 : 228.0);
+    if (_sidebarWidthConstraint.constant != sidebarWidth) {
+        _sidebarWidthConstraint.constant = sidebarWidth;
     }
 }
 
@@ -1081,8 +1100,16 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     UIStackView *topBarRow = mkHStack(7);
     _navTitleLabel = mkLabel(@"Mods", 17, UIFontWeightSemibold, kInkPrimary);
     _navTitleLabel.numberOfLines = 1;
+    _navTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_navTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [topBarRow addArrangedSubview:_navTitleLabel];
     [topBarRow addArrangedSubview:[UIView new]];
+
+#ifdef GARDEN_IN_GAME
+    _pausePillLabel = mkBadgePill(@"", [kTintOrange colorWithAlphaComponent:0.14], kTintOrange, 10.5);
+    [_pausePillLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [topBarRow addArrangedSubview:_pausePillLabel];
+#endif
 
     _langPillBtn = mkIOSButton(@"EN", @"globe", kBgCardSubtle, kInkPrimary, 11.5, UIEdgeInsetsMake(4.5, 9, 4.5, 9));
     _langPillBtn.layer.cornerRadius = 11.0;
@@ -1092,6 +1119,13 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 
     _verPillLabel = mkBadgePill(@"v" kSDVAppVersion, [kTintBlue colorWithAlphaComponent:0.12], kTintBlue, 11);
     [topBarRow addArrangedSubview:_verPillLabel];
+#ifdef GARDEN_IN_GAME
+    _resumeIconBtn = mkIOSButton(@"", @"xmark.circle.fill", UIColor.clearColor, kInkSecondary, 19, UIEdgeInsetsMake(4, 4, 4, 4));
+    [_resumeIconBtn.widthAnchor constraintEqualToConstant:32].active = YES;
+    [_resumeIconBtn.heightAnchor constraintEqualToConstant:32].active = YES;
+    [_resumeIconBtn addTarget:self action:@selector(closeManager) forControlEvents:UIControlEventTouchUpInside];
+    [topBarRow addArrangedSubview:_resumeIconBtn];
+#endif
     [topBar.contentView addSubview:topBarRow];
     pinInsets(topBarRow, topBar.contentView, UIEdgeInsetsMake(0, 16, 0, 14));
 
@@ -1106,13 +1140,17 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     _pane.translatesAutoresizingMaskIntoConstraints = NO;
     [_scroll addSubview:_pane];
 
-    CGFloat sideW = 196.0;
+    _sidebarWidthConstraint = [_sidebar.trailingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:196.0];
+    NSLayoutConstraint *preferredPaneWidth = [_pane.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-32];
+    preferredPaneWidth.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *maxPaneWidth = [_pane.widthAnchor constraintLessThanOrEqualToConstant:780];
+    maxPaneWidth.priority = 999;
 
     [NSLayoutConstraint activateConstraints:@[
         [_sidebar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_sidebar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [_sidebar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [_sidebar.trailingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:sideW],
+        _sidebarWidthConstraint,
 
         [divider.leadingAnchor constraintEqualToAnchor:_sidebar.trailingAnchor],
         [divider.topAnchor constraintEqualToAnchor:self.view.topAnchor],
@@ -1129,12 +1167,31 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
         [_scroll.topAnchor constraintEqualToAnchor:topBar.bottomAnchor],
         [_scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
-        [_pane.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor constant:16],
-        [_pane.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [_scroll.contentLayoutGuide.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor],
+        [_pane.centerXAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.centerXAnchor],
+        [_pane.leadingAnchor constraintGreaterThanOrEqualToAnchor:_scroll.frameLayoutGuide.leadingAnchor constant:16],
+        [_pane.trailingAnchor constraintLessThanOrEqualToAnchor:_scroll.frameLayoutGuide.trailingAnchor constant:-16],
         [_pane.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:12],
         [_pane.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-22],
-        [_pane.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-32]
+        preferredPaneWidth,
+        maxPaneWidth
     ]];
+
+    _bugTabVC = [SDVBugReportViewController new];
+    _bugTabVC.embeddedInTab = YES;
+    _bugTabVC.docsPath = _root.path;
+    [self addChildViewController:_bugTabVC];
+    UIView *bugView = _bugTabVC.view;
+    bugView.translatesAutoresizingMaskIntoConstraints = NO;
+    bugView.hidden = YES;
+    [self.view addSubview:bugView];
+    [NSLayoutConstraint activateConstraints:@[
+        [bugView.leadingAnchor constraintEqualToAnchor:_scroll.leadingAnchor],
+        [bugView.trailingAnchor constraintEqualToAnchor:_scroll.trailingAnchor],
+        [bugView.topAnchor constraintEqualToAnchor:_scroll.topAnchor],
+        [bugView.bottomAnchor constraintEqualToAnchor:_scroll.bottomAnchor]
+    ]];
+    [_bugTabVC didMoveToParentViewController:self];
 
     UIStackView *sideStack = mkVStack(8);
     sideStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1172,7 +1229,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     pinInsets(brandRow, brandWrap, UIEdgeInsetsMake(2, 4, 4, 2));
     [sideStack addArrangedSubview:brandWrap];
 
-    // 7 Clean Grouped Sidebar Rows (PLAY & MODS | EXPERIENCE | SYSTEM)
+    // 8 grouped sidebar rows (PLAY & MODS | EXPERIENCE | SYSTEM).
     UIScrollView *tabScroll = [UIScrollView new];
     tabScroll.showsVerticalScrollIndicator = NO;
     tabScroll.alwaysBounceVertical = NO;
@@ -1194,7 +1251,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     NSArray<NSArray<NSNumber *> *> *tabGroups = @[
         @[@0, @1, @2], // PLAY & MODS: Setup/Mods, Library, Saves
         @[@3, @4],     // EXPERIENCE: Controls & Engine, Co-op LAN
-        @[@8, @7]      // SYSTEM: Console, About & Links
+        @[@8, @6, @7]  // SYSTEM: Console, Bug Report, About & Links
     ];
     NSArray<NSString *> *initIcons = @[
         @"square.and.arrow.down.fill", @"square.stack.3d.up.fill", @"externaldrive.fill",
@@ -1208,6 +1265,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     ];
     _sidebarBadges = [NSMutableDictionary dictionary];
     _sidebarTitles = [NSMutableDictionary dictionary];
+    _sidebarAccents = [NSMutableDictionary dictionary];
 
     NSMutableArray<SDVAppleButton *> *tBtns = [NSMutableArray array];
     NSMutableArray<UILabel *> *grpLbls = [NSMutableArray array];
@@ -1239,10 +1297,24 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
             [row addArrangedSubview:badge];
             [row addArrangedSubview:lbl];
             [b addSubview:row];
-            pinInsets(row, b, UIEdgeInsetsMake(0, 7, 0, 8));
+            pinInsets(row, b, UIEdgeInsetsMake(0, 10, 0, 8));
+
+            UIView *accent = [UIView new];
+            accent.backgroundColor = tint;
+            accent.layer.cornerRadius = 1.5;
+            accent.userInteractionEnabled = NO;
+            accent.translatesAutoresizingMaskIntoConstraints = NO;
+            [b addSubview:accent];
+            [NSLayoutConstraint activateConstraints:@[
+                [accent.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:1],
+                [accent.widthAnchor constraintEqualToConstant:3],
+                [accent.topAnchor constraintEqualToAnchor:b.topAnchor constant:7],
+                [accent.bottomAnchor constraintEqualToAnchor:b.bottomAnchor constant:-7]
+            ]];
 
             _sidebarBadges[@(tid)] = badge;
             _sidebarTitles[@(tid)] = lbl;
+            _sidebarAccents[@(tid)] = accent;
 
             [_sidebarTabs addArrangedSubview:b];
             [tBtns addObject:b];
@@ -1293,6 +1365,15 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     if (_closeBtn) {
         [_closeBtn setTitle:SDVL(@"Return to Game", @"Về game") forState:UIControlStateNormal];
     }
+#ifdef GARDEN_IN_GAME
+    int32_t (*multiplayerActive)(void) = (int32_t (*)(void))dlsym(RTLD_DEFAULT, "sdv_is_multiplayer_active");
+    BOOL coopLive = multiplayerActive && multiplayerActive() != 0;
+    UIColor *pauseTint = coopLive ? kTintGreen : kTintOrange;
+    _pausePillLabel.text = coopLive ? SDVL(@"  🌐 Co-op Live  ", @"  🌐 Co-op  ") : SDVL(@"  ⏸ Paused  ", @"  ⏸ Tạm dừng  ");
+    _pausePillLabel.textColor = pauseTint;
+    _pausePillLabel.backgroundColor = [pauseTint colorWithAlphaComponent:0.14];
+    _resumeIconBtn.accessibilityLabel = SDVL(@"Return to Game", @"Về game");
+#endif
     if (_langPillBtn) {
         [_langPillBtn setTitle:(sdvIsVietnamese() ? @"VI" : @"EN") forState:UIControlStateNormal];
     }
@@ -1354,12 +1435,15 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
         NSInteger tid = b.tag;
         if (tid < 0 || tid >= (NSInteger)titles.count) continue;
         BOOL active = (tid == _tab);
-        b.backgroundColor = active ? kTintBlue : UIColor.clearColor;
+        UIColor *tint = _sidebarAccents[@(tid)].backgroundColor ?: kTintBlue;
+        b.backgroundColor = active ? [tint colorWithAlphaComponent:0.14] : UIColor.clearColor;
         b.layer.borderWidth = 0.0;
+        _sidebarAccents[@(tid)].hidden = !active;
+        b.accessibilityTraits = UIAccessibilityTraitButton | (active ? UIAccessibilityTraitSelected : 0);
         UILabel *lbl = _sidebarTitles[@(tid)];
         if (lbl) {
             lbl.text = titles[tid];
-            lbl.textColor = active ? UIColor.whiteColor : kInkPrimary;
+            lbl.textColor = kInkPrimary;
             lbl.font = iosFont(13.0, active ? UIFontWeightSemibold : UIFontWeightRegular);
         }
     }
@@ -1367,6 +1451,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 
 -(void)selectTab:(UIButton *)sender {
     if (_tab == sender.tag) return;
+    [self.view endEditing:YES];
     _tab = sender.tag;
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     if (_tab == 2) {
@@ -1406,6 +1491,15 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     _consoleScrollBtn = nil;
     _consoleLiveDot = nil;
     [_sliderLabels removeAllObjects];
+
+    _scroll.hidden = (_tab == 6);
+    _bugTabVC.view.hidden = (_tab != 6);
+    if (_tab == 6) {
+        _bugTabVC.docsPath = _root.path;
+        [_bugTabVC applyCurrentLanguage];
+        [_bugTabVC refreshBundleIfNeeded];
+        return;
+    }
 
     if (_message.length) {
         UIStackView *row = mkHStack(10);
@@ -1859,39 +1953,58 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 
         UIStackView *row = mkHStack(10);
         UIView *dot = mkLivePulseDot(enabled ? kTintGreen : kInkTertiary, 8.0, enabled);
+        [dot.widthAnchor constraintEqualToConstant:8].active = YES;
+        [dot.heightAnchor constraintEqualToConstant:8].active = YES;
+        [dot setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [dot setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [row addArrangedSubview:dot];
 
         UIStackView *info = mkVStack(2);
-        UIStackView *topLine = mkHStack(6);
+        [info setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [info setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         UILabel *nameLbl = mkLabel(m[@"name"], 14, UIFontWeightSemibold, enabled ? kInkPrimary : kInkSecondary);
-        nameLbl.numberOfLines = 1;
+        nameLbl.numberOfLines = 2;
         nameLbl.lineBreakMode = NSLineBreakByTruncatingTail;
-        [topLine addArrangedSubview:nameLbl];
-        [topLine addArrangedSubview:mkBadgePill([@"v" stringByAppendingString:m[@"version"]], kBgCardSubtle, kInkSecondary, 10.5)];
-        if ([m[@"packCount"] integerValue] > 1) {
-            [topLine addArrangedSubview:mkBadgePill([NSString stringWithFormat:SDVL(@"%@ packs", @"%@ gói"), m[@"packCount"]], [kTintBlue colorWithAlphaComponent:0.12], kTintBlue, 10.5)];
-        }
-        [topLine addArrangedSubview:[UIView new]];
-        [info addArrangedSubview:topLine];
+        [nameLbl setContentCompressionResistancePriority:249 forAxis:UILayoutConstraintAxisHorizontal];
+        [info addArrangedSubview:nameLbl];
 
         NSString *author = m[@"author"];
         NSString *subText = author.length ? [NSString stringWithFormat:@"%@ · %@", author, m[@"cleanFolder"]] : m[@"cleanFolder"];
         UILabel *subLbl = mkLabel(subText, 12, UIFontWeightRegular, kInkSecondary);
         subLbl.numberOfLines = 1;
         subLbl.lineBreakMode = NSLineBreakByTruncatingTail;
-        [info addArrangedSubview:subLbl];
+        [subLbl setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [subLbl setContentCompressionResistancePriority:249 forAxis:UILayoutConstraintAxisHorizontal];
+        UIStackView *metaLine = mkHStack(5);
+        UILabel *vBadge = mkBadgePill([@"v" stringByAppendingString:(m[@"version"] ?: @"")], kBgCardSubtle, kInkSecondary, 10.5);
+        [vBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [vBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        [metaLine addArrangedSubview:vBadge];
+        if ([m[@"packCount"] integerValue] > 1) {
+            UILabel *packBadge = mkBadgePill([NSString stringWithFormat:SDVL(@"%@ packs", @"%@ gói"), m[@"packCount"]], [kTintBlue colorWithAlphaComponent:0.12], kTintBlue, 10.5);
+            [packBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+            [packBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+            [metaLine addArrangedSubview:packBadge];
+        }
+        [metaLine addArrangedSubview:subLbl];
+        [info addArrangedSubview:metaLine];
         [row addArrangedSubview:info];
 
+        UIStackView *actionBar = mkHStack(7);
+        [actionBar setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [actionBar setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         if ([m[@"hasConfig"] boolValue]) {
             SDVAppleButton *cfgBtn = mkIOSButton(@"", @"slider.horizontal.3", [kTintBlue colorWithAlphaComponent:0.13], kTintBlue, 12.5, UIEdgeInsetsMake(7, 8, 7, 8));
             cfgBtn.layer.cornerRadius = 9;
             cfgBtn.tag = 9000 + (NSInteger)i;
+            [cfgBtn.widthAnchor constraintEqualToConstant:34].active = YES;
+            [cfgBtn.heightAnchor constraintEqualToConstant:32].active = YES;
             [cfgBtn addTarget:self action:@selector(openModConfigEditorTapped:) forControlEvents:UIControlEventTouchUpInside];
-            [row addArrangedSubview:cfgBtn];
+            [actionBar addArrangedSubview:cfgBtn];
         }
 
         if (sys) {
-            [row addArrangedSubview:mkBadgePill(SDVL(@"System", @"Hệ thống"), [kTintOrange colorWithAlphaComponent:0.14], kTintOrange, 11)];
+            [actionBar addArrangedSubview:mkBadgePill(SDVL(@"System", @"Hệ thống"), [kTintOrange colorWithAlphaComponent:0.14], kTintOrange, 11)];
         } else {
             UISwitch *sw = [UISwitch new];
             sw.on = enabled;
@@ -1899,14 +2012,27 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
             sw.tag = (NSInteger)i;
             sw.transform = CGAffineTransformMakeScale(0.86, 0.86);
             [sw addTarget:self action:@selector(toggleModSwitch:) forControlEvents:UIControlEventValueChanged];
-            [row addArrangedSubview:sw];
+            UIView *switchWrap = [UIView new];
+            switchWrap.translatesAutoresizingMaskIntoConstraints = NO;
+            sw.translatesAutoresizingMaskIntoConstraints = NO;
+            [switchWrap addSubview:sw];
+            [NSLayoutConstraint activateConstraints:@[
+                [switchWrap.widthAnchor constraintEqualToConstant:44],
+                [switchWrap.heightAnchor constraintEqualToConstant:28],
+                [sw.centerXAnchor constraintEqualToAnchor:switchWrap.centerXAnchor],
+                [sw.centerYAnchor constraintEqualToAnchor:switchWrap.centerYAnchor]
+            ]];
+            [actionBar addArrangedSubview:switchWrap];
 
             SDVAppleButton *del = mkIOSButton(@"", @"trash.fill", [kTintRed colorWithAlphaComponent:0.12], kTintRed, 13, UIEdgeInsetsMake(7, 8, 7, 8));
             del.layer.cornerRadius = 9;
             del.tag = (NSInteger)i;
+            [del.widthAnchor constraintEqualToConstant:34].active = YES;
+            [del.heightAnchor constraintEqualToConstant:32].active = YES;
             [del addTarget:self action:@selector(askDeleteMod:) forControlEvents:UIControlEventTouchUpInside];
-            [row addArrangedSubview:del];
+            [actionBar addArrangedSubview:del];
         }
+        [row addArrangedSubview:actionBar];
         [rows addObject:row];
     }
     if (rows.count) {
@@ -3435,7 +3561,12 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
         [self renderAll:NO];
         return;
     }
-    [_mobileCfg addCustomKeyLabel:label keyCode:keyCode];
+    if (![_mobileCfg addCustomKeyLabel:label keyCode:keyCode]) {
+        _message = SDVL(@"No free space for another PC key. Move or resize existing keys in Edit Layout.", @"Không còn chỗ cho phím PC mới. Hãy di chuyển hoặc thu nhỏ phím trong Edit Layout.");
+        _messageIsError = YES;
+        [self renderAll:NO];
+        return;
+    }
     [_mobileCfg saveToDocuments:_root.path];
     _message = [NSString stringWithFormat:SDVL(@"Added [%@] key! Use Edit Layout to move or resize it.", @"Đã thêm nút [%@]! Bấm Edit Layout để chỉnh vị trí & cỡ."), label];
     _messageIsError = NO;
@@ -3573,6 +3704,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     _mobileCfg = [SDVMobileCtrlConfig loadFromDocuments:_root.path];
     NSArray<NSDictionary *> *detected = [self detectInstalledModHotkeys];
     NSUInteger added = 0;
+    BOOL noSpace = NO;
     NSMutableArray<NSString *> *addedLabels = [NSMutableArray array];
     for (NSDictionary *mk in detected) {
         if ([mk[@"alreadyBound"] boolValue]) continue;
@@ -3580,7 +3712,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         NSString *lbl = mk[@"label"] ?: @"KEY";
         NSInteger kc = [mk[@"keyCode"] integerValue];
         if (kc > 0) {
-            [_mobileCfg addCustomKeyLabel:lbl keyCode:kc];
+            if (![_mobileCfg addCustomKeyLabel:lbl keyCode:kc]) { noSpace = YES; break; }
             [addedLabels addObject:lbl];
             added++;
         }
@@ -3591,8 +3723,8 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         _messageIsError = NO;
         [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
     } else {
-        _message = (_mobileCfg.customKeys.count >= 16) ? SDVL(@"Maximum of 16 custom PC keys reached.", @"Đã đầy tối đa 16 nút phím PC.") : SDVL(@"All detected mod hotkeys are already bound.", @"Tất cả phím tắt Mod đã có sẵn trên màn hình.");
-        _messageIsError = (_mobileCfg.customKeys.count >= 16);
+        _message = noSpace ? SDVL(@"No free space for another PC key. Move or resize existing keys in Edit Layout.", @"Không còn chỗ cho phím PC mới. Hãy di chuyển hoặc thu nhỏ phím trong Edit Layout.") : ((_mobileCfg.customKeys.count >= 16) ? SDVL(@"Maximum of 16 custom PC keys reached.", @"Đã đầy tối đa 16 nút phím PC.") : SDVL(@"All detected mod hotkeys are already bound.", @"Tất cả phím tắt Mod đã có sẵn trên màn hình."));
+        _messageIsError = noSpace || (_mobileCfg.customKeys.count >= 16);
     }
     [self renderAll:NO];
 }
@@ -5103,6 +5235,7 @@ static BOOL sdvIsAppOwnedTempOrInboxPath(NSString *path, NSString *docsPath) {
 #ifdef GARDEN_IN_GAME
 -(void)closeManager {
     if (_veil) return;
+    [self.view endEditing:YES];
     [_uiCfg saveToDocuments:_root.path];
     if (self.onRequestClose) { self.onRequestClose(); return; }
     UIViewController *presenter = self.presentingViewController ?: self.navigationController.presentingViewController;
@@ -5190,7 +5323,7 @@ static BOOL sdvIsAppOwnedTempOrInboxPath(NSString *path, NSString *docsPath) {
 
 #ifndef GARDEN_IN_GAME
 @interface App : UIResponder <UIApplicationDelegate>
-@property(strong) UIWindow *window;
+@property(nonatomic, strong) UIWindow *window;
 @end
 @implementation App
 -(BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {

@@ -1,32 +1,35 @@
 {
-  "version": "3.0.11",
-  "build": 30011,
-  "min_ipa_build": 30011,
+  "version": "3.0.12",
+  "build": 30012,
+  "min_ipa_build": 30012,
   "date": "2026-12-16",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.11",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.12",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "• Fixed iOS 26/27 TXM detection (IOKit/preboot sandbox fallback), universal.js GDB register parsing, and JIT attach waits, plus [IgnoresAccessChecksTo] & DMDCecilGenerator.AllowDmdAccesses.",
-    "• Fixed controller inputs in Convenient Inventory & SMAPI mods (fresh raw gamepad state in SInputState.TrueUpdate + non-blocking LB/LT) and added live Show Controller Cursor (gpcursor) toggle.",
-    "• Replaced hardcoded mod lists with generic Harmony checks, respected IInputHelper.Suppress(SButton), fixed unpooled OGG tracking/RAM pruning, scaled large-modpack boot timeout, and fixed QuickSave rollback."
+    "• Fixed shader lighting (MGFX9 LEB128 + VerticalToolbar SpriteBatch), black loading screens; full launch exception logs.",
+    "• Restored Bug Report tab: images only, up to 3 photos + ZIP logs → Discord Forum #bug-reports.",
+    "• Garden Menu: auto-pause, responsive sidebar; fixed trailing Toggle/Delete buttons for long Mod Library names.",
+    "• Edit Layout: higher-contrast buttons, 1-tap Auto-Arrange, uniform auto-added PC mod key sizes."
   ],
   "summary_en": [
-    "• Fixed iOS 26/27 TXM detection (IOKit/preboot sandbox fallback), universal.js GDB register parsing, and JIT attach waits, plus [IgnoresAccessChecksTo] & DMDCecilGenerator.AllowDmdAccesses.",
-    "• Fixed controller inputs in Convenient Inventory & SMAPI mods (fresh raw gamepad state in SInputState.TrueUpdate + non-blocking LB/LT) and added live Show Controller Cursor (gpcursor) toggle.",
-    "• Replaced hardcoded mod lists with generic Harmony checks, respected IInputHelper.Suppress(SButton), fixed unpooled OGG tracking/RAM pruning, scaled large-modpack boot timeout, and fixed QuickSave rollback."
+    "• Fixed shader lighting (MGFX9 LEB128 + VerticalToolbar SpriteBatch), black loading screens; full launch exception logs.",
+    "• Restored Bug Report tab: images only, up to 3 photos + ZIP logs → Discord Forum #bug-reports.",
+    "• Garden Menu: auto-pause, responsive sidebar; fixed trailing Toggle/Delete buttons for long Mod Library names.",
+    "• Edit Layout: higher-contrast buttons, 1-tap Auto-Arrange, uniform auto-added PC mod key sizes."
   ],
   "summary_vi": [
-    "• Sửa lỗi không vào được bản JIT (phát hiện TXM iOS 26/27 qua IOKit/preboot, universal.js đọc thanh ghi GDB & tăng thời gian chờ gắn JIT), kèm [IgnoresAccessChecksTo] và DMDCecilGenerator.AllowDmdAccesses.",
-    "• Sửa lỗi tay cầm trong mod Convenient Inventory & SMAPI (cấp raw gamepad state cho SInputState.TrueUpdate, nhả LB/LT trên menu mod) và thêm nút bật/tắt Hiện con trỏ khi dùng Tay cầm (gpcursor).",
-    "• Bỏ danh sách hardcode mod sang kiểm tra Harmony tổng quát, tôn trọng IInputHelper.Suppress, bảo vệ âm thanh OGG & RAM, tăng timeout modpack lớn và sửa rollback QuickSave."
+    "• Sửa ánh sáng shader (MGFX9 LEB128 + VerticalToolbar SpriteBatch), màn hình tải đen; ghi đầy đủ lỗi khởi chạy.",
+    "• Mở lại tab Báo lỗi: chỉ ảnh, tối đa 3 ảnh + ZIP nhật ký → Discord Forum #bug-reports.",
+    "• Garden Menu: tự tạm dừng, thanh bên thích ứng; cố định nút Bật/Tắt và Xóa ở cuối hàng tên mod dài.",
+    "• Sửa bố cục: nút tương phản cao, Tự sắp xếp 1 chạm, đồng bộ cỡ phím mod PC tự thêm."
   ]
 }
