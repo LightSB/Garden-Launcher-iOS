@@ -1,29 +1,32 @@
 {
-  "version": "3.0.10",
-  "build": 30010,
-  "min_ipa_build": 30010,
-  "date": "2026-12-13",
+  "version": "3.0.11",
+  "build": 30011,
+  "min_ipa_build": 30011,
+  "date": "2026-12-16",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.10",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.11",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Fixed Load & Sleep Save Failure with SpaceCore on 0% JIT: Widened protected fields and methods to FamORAssem (5) / Assembly (3) instead of Public (6) in HarmonyEngine.m so XmlSerializer no longer reflects non-[XmlIgnore] protected fields (such as NPC.extraDialogueMessageToAddThisMorning), fixing both empty Load screen ('No Saved Games Found') and infinite 'Saving...' hangs.",
-    "Cleaner Console Log Filtering: Removed the 'DllNotFoundException' keyword from the LAN/Co-op LZ4 INFO log so the Console Err/Warn filter no longer flags it in red."
+    "• Fixed iOS 26/27 TXM detection (IOKit/preboot sandbox fallback), universal.js GDB register parsing, and JIT attach waits, plus [IgnoresAccessChecksTo] & DMDCecilGenerator.AllowDmdAccesses.",
+    "• Fixed controller inputs in Convenient Inventory & SMAPI mods (fresh raw gamepad state in SInputState.TrueUpdate + non-blocking LB/LT) and added live Show Controller Cursor (gpcursor) toggle.",
+    "• Replaced hardcoded mod lists with generic Harmony checks, respected IInputHelper.Suppress(SButton), fixed unpooled OGG tracking/RAM pruning, scaled large-modpack boot timeout, and fixed QuickSave rollback."
   ],
   "summary_en": [
-    "Fixed Load & Sleep Save Failure with SpaceCore on 0% JIT: Widened protected fields and methods to FamORAssem (5) / Assembly (3) instead of Public (6) in HarmonyEngine.m so XmlSerializer no longer reflects non-[XmlIgnore] protected fields (such as NPC.extraDialogueMessageToAddThisMorning), fixing both empty Load screen ('No Saved Games Found') and infinite 'Saving...' hangs.",
-    "Cleaner Console Log Filtering: Removed the 'DllNotFoundException' keyword from the LAN/Co-op LZ4 INFO log so the Console Err/Warn filter no longer flags it in red."
+    "• Fixed iOS 26/27 TXM detection (IOKit/preboot sandbox fallback), universal.js GDB register parsing, and JIT attach waits, plus [IgnoresAccessChecksTo] & DMDCecilGenerator.AllowDmdAccesses.",
+    "• Fixed controller inputs in Convenient Inventory & SMAPI mods (fresh raw gamepad state in SInputState.TrueUpdate + non-blocking LB/LT) and added live Show Controller Cursor (gpcursor) toggle.",
+    "• Replaced hardcoded mod lists with generic Harmony checks, respected IInputHelper.Suppress(SButton), fixed unpooled OGG tracking/RAM pruning, scaled large-modpack boot timeout, and fixed QuickSave rollback."
   ],
   "summary_vi": [
-    "Sửa triệt để lỗi không hiện/không load save & treo 'Đang lưu...' khi dùng SpaceCore trên bản 0% JIT: Giữ các trường và hàm protected ở mức FamORAssem (5) / Assembly (3) thay vì Public (6) trong HarmonyEngine.m để XmlSerializer không quét nhầm trường protected (như NPC.extraDialogueMessageToAddThisMorning), chấm dứt lỗi XmlConstructorInaccessible.",
-    "Lọc Console sạch hơn: Sửa câu log INFO của nén mạng LAN LZ4 (bỏ chữ DllNotFoundException) để bộ lọc Err/Warn không báo đỏ nhầm."
+    "• Sửa lỗi không vào được bản JIT (phát hiện TXM iOS 26/27 qua IOKit/preboot, universal.js đọc thanh ghi GDB & tăng thời gian chờ gắn JIT), kèm [IgnoresAccessChecksTo] và DMDCecilGenerator.AllowDmdAccesses.",
+    "• Sửa lỗi tay cầm trong mod Convenient Inventory & SMAPI (cấp raw gamepad state cho SInputState.TrueUpdate, nhả LB/LT trên menu mod) và thêm nút bật/tắt Hiện con trỏ khi dùng Tay cầm (gpcursor).",
+    "• Bỏ danh sách hardcode mod sang kiểm tra Harmony tổng quát, tôn trọng IInputHelper.Suppress, bảo vệ âm thanh OGG & RAM, tăng timeout modpack lớn và sửa rollback QuickSave."
   ]
 }

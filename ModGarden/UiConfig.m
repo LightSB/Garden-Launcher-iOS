@@ -297,6 +297,7 @@ static long long sdvNextRev(void) {
 @property(nonatomic, assign) float joyDeadzone; // 0.05..0.25
 @property(nonatomic, assign) BOOL respectMuteSwitch;
 @property(nonatomic, assign) BOOL pureGamepadMode;
+@property(nonatomic, assign) BOOL showGamepadCursor;
 
 // v2.0.3 Self-Made Custom HUD & PC Key Appearance (realtime synced with SDVMobileControls)
 @property(nonatomic, assign) NSInteger hudStyle;     // 0 = Pixel 16-bit, 1 = Smooth/Modern Glass
@@ -396,6 +397,7 @@ static long long sdvNextRev(void) {
     c.joyDeadzone = 0.11f;
     c.respectMuteSwitch = [NSUserDefaults.standardUserDefaults boolForKey:@"sdv_respect_mute_v1"];
     c.pureGamepadMode = NO;
+    c.showGamepadCursor = YES;
     [c resetHudAppearanceDefaults];
     c.customKeys = [NSMutableArray array];
     return c;
@@ -503,6 +505,8 @@ static long long sdvNextRev(void) {
             c.respectMuteSwitch = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"puregamepad"]) {
             c.pureGamepadMode = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
+        } else if ([k isEqualToString:@"gpcursor"]) {
+            c.showGamepadCursor = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"hudstyle"]) {
             c.hudStyle = (v.integerValue == 1) ? 1 : 0;
         } else if ([k isEqualToString:@"hudcolor"]) {
@@ -616,7 +620,7 @@ static long long sdvNextRev(void) {
             @"autocombatmode", @"autohidegp", @"autopause", @"fishhaptic", @"safepadding",
             @"safedialogue", @"verticaltb", @"tbsize", @"tbopacity", @"tbcols", @"tbrows",
             @"tbside", @"tby", @"toolhitbox2", @"saver30fps", @"menufps30", @"pixelopacity",
-            @"lefthanded", @"joydeadzone", @"respectmute", @"puregamepad", @"topbar_x", @"topbar_y",
+            @"lefthanded", @"joydeadzone", @"respectmute", @"puregamepad", @"gpcursor", @"topbar_x", @"topbar_y",
             @"hudstyle", @"hudcolor", @"hudopacity", @"hudscale", @"hudmask",
             @"pckeysync", @"pckeystyle", @"pckeycolor", @"pckeyopacity", @"pckeyscale", @"ckey"
         ]];
@@ -643,7 +647,7 @@ static long long sdvNextRev(void) {
     }
 
     NSMutableString *s = [NSMutableString stringWithFormat:
-        @"mode=%ld\nautotool2=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox2=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
+        @"mode=%ld\nautotool2=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox2=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\ngpcursor=%d\n",
         (long)MAX(0, MIN(4, self.mode)), self.autoTool ? 1 : 0, self.autoAttack ? 1 : 0,
         self.pinchZoom ? 1 : 0, self.showTouchHint ? 1 : 0,
         self.showTopUtility ? 1 : 0, self.swapRightButtons ? 1 : 0,
@@ -669,7 +673,7 @@ static long long sdvNextRev(void) {
         self.menuFps30 ? 1 : 0,
         sdvClampf(self.pixelOpacity, 0.25f, 1.00f), self.leftHandedMobile ? 1 : 0,
         sdvClampf(self.joyDeadzone, 0.05f, 0.25f), self.respectMuteSwitch ? 1 : 0,
-        self.pureGamepadMode ? 1 : 0];
+        self.pureGamepadMode ? 1 : 0, self.showGamepadCursor ? 1 : 0];
     [s appendFormat:@"topbar_x=%.3f\ntopbar_y=%.3f\nhudstyle=%d\nhudcolor=%@\nhudopacity=%.2f\nhudscale=%.2f\nhudmask=%ld\npckeysync=%d\npckeystyle=%d\npckeycolor=%@\npckeyopacity=%.2f\npckeyscale=%.2f\n",
         sdvClampf(self.topBarX, 0.01f, 0.85f),
         sdvClampf(self.topBarY, 0.005f, 0.90f),

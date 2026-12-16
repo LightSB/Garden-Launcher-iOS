@@ -29,6 +29,7 @@ log(`pid = ${pid}`);
 log(`attach_response = ${attachResponse}`);
 
 let totalBreakpoints = 0;
+let consecutiveParseFailures = 0;
 let nextCmd = `c`;
 while (!detached) {
     totalBreakpoints++;
@@ -41,21 +42,37 @@ while (!detached) {
         break;
     }
 
-    let tmpMatch = /T[0-9a-f]+thread:(?<tid>[0-9a-f]+);/.exec(brkResponse);
-    tid = tmpMatch ? tmpMatch.groups['tid'] : null;
-    tmpMatch = /20:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
-    pc = tmpMatch ? tmpMatch.groups['reg'] : null;
-    tmpMatch = /10:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
-    x16 = tmpMatch ? tmpMatch.groups['reg'] : null;
-    if (!tid || !pc || !x16) {
-        log(`Failed to extract registers: tid=${tid}, pc=${pc}, x16=${x16}`);
-        break;
-    }
-    pc = littleEndianHexStringToNumber(pc);
-    x16 = littleEndianHexStringToNumber(x16);
-
     let sigMatch = /^T(?<sig>[0-9a-fA-F]{2})/.exec(brkResponse);
     let signum = sigMatch ? sigMatch.groups['sig'] : null;
+
+    let tmpMatch = /(?:^T[0-9a-fA-F]+|;)thread:(?<tid>[0-9a-fA-F]+);/.exec(brkResponse);
+    tid = tmpMatch ? tmpMatch.groups['tid'] : null;
+    tmpMatch = /(?:^|;)20:(?<reg>[0-9a-fA-F]{16});/.exec(brkResponse);
+    pc = tmpMatch ? tmpMatch.groups['reg'] : null;
+    tmpMatch = /(?:^|;)10:(?<reg>[0-9a-fA-F]{16});/.exec(brkResponse);
+    x16 = tmpMatch ? tmpMatch.groups['reg'] : null;
+
+    if (tid && !pc) {
+        let rPc = send_command(`p20;thread:${tid};`);
+        if (rPc && /^[0-9a-fA-F]{16}$/.test(rPc)) pc = rPc;
+    }
+    if (tid && !x16) {
+        let rX16 = send_command(`p10;thread:${tid};`);
+        if (rX16 && /^[0-9a-fA-F]{16}$/.test(rX16)) x16 = rX16;
+    }
+
+    if (!tid || !pc || !x16) {
+        consecutiveParseFailures++;
+        log(`Failed to extract registers (#${consecutiveParseFailures}): tid=${tid}, pc=${pc}, x16=${x16}`);
+        if (consecutiveParseFailures >= 8) break;
+        if (continuesWithSignal && signum && tid) {
+            nextCmd = `vCont;S${signum}:${tid}`;
+        }
+        continue;
+    }
+    consecutiveParseFailures = 0;
+    pc = littleEndianHexStringToNumber(pc);
+    x16 = littleEndianHexStringToNumber(x16);
 
     let instructionResponse = send_command(`m${pc.toString(16)},4`);
     if (!instructionResponse || !/^[0-9a-fA-F]{8}$/.test(instructionResponse)) {
@@ -75,10 +92,18 @@ while (!detached) {
 
     let brkImmediate = extractBrkImmediate(instrU32);
     if (legacyCommands[brkImmediate] != undefined) {
-        tmpMatch = /00:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
+        tmpMatch = /(?:^|;)00:(?<reg>[0-9a-fA-F]{16});/.exec(brkResponse);
         x0 = tmpMatch ? tmpMatch.groups['reg'] : null;
-        tmpMatch = /01:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
+        tmpMatch = /(?:^|;)01:(?<reg>[0-9a-fA-F]{16});/.exec(brkResponse);
         x1 = tmpMatch ? tmpMatch.groups['reg'] : null;
+        if (!x0) {
+            let rX0 = send_command(`p0;thread:${tid};`);
+            if (rX0 && /^[0-9a-fA-F]{16}$/.test(rX0)) x0 = rX0;
+        }
+        if (!x1) {
+            let rX1 = send_command(`p1;thread:${tid};`);
+            if (rX1 && /^[0-9a-fA-F]{16}$/.test(rX1)) x1 = rX1;
+        }
         if (!x0 || !x1) continue;
         x0 = littleEndianHexStringToNumber(x0);
         x1 = littleEndianHexStringToNumber(x1);

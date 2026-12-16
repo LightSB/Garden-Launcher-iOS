@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.11] — 2026-12-16
+
+- **ARM64 JIT & TXM Startup Fixes**:
+  - Fixed iOS 26/27 TXM detection in `main_jit.m` (POSIX `stat()` + `ENOENT` guard for `/private/preboot`, `TXM`/`TXMCode`/`TXMData` IOKit check returning inconclusive `-1` instead of `0` on sandbox redaction), increased `CS_DEBUGGED`/`P_TRACED` waits, and allowed TXM step-5 fallback.
+  - Made `scripts/jit/universal.js` stop-packet register parsing case-insensitive with `p20`/`p10`/`p0`/`p1` fallback reads and bounded retries instead of aborting on non-register stops.
+- **Universal Harmony & IL Patcher Fixes**:
+  - Injected `DMDCecilGenerator.AllowDmdAccesses` in `v3-MonoMod.Common.dll` for `0% JIT` (`AccessTools.FieldRefAccess`/`MethodDelegate`/`ReversePatch`), added `[IgnoresAccessChecksTo]` in `main_jit.m` (Pintail/StardewUI), raised `SDV_MAX_SUPERSEDED_REPLS` to `64`, expanded JIT trampoline pools to 8 pages, preserved core game `.pdb` files, and generalized `SanitizeMonoCompatIL`.
+- **Zero-Conflict Controller, Convenient Inventory & Mod UI Fixes (`SDVMobileControls`)**:
+  - Fixed controller inputs for **Convenient Inventory** & SMAPI mods (`SInputState.TrueUpdate` now receives fresh raw gamepad states on Frame N; stopped `LB`/`RB`/`LT`/`RT` hijacking on Harmony-patched `InventoryPage`/`CraftingPage`/`MenuWithInventory`/`InventoryMenu.rightClick` menus; synced `ExternalGamepadActive` on mode change & save load).
+  - Added live **Show Controller Cursor** (`gpcursor`, default ON) toggle in Settings → Controls for controller menu & R-Stick cursor visibility.
+  - Respected SMAPI `IInputHelper.Suppress(SButton)` on external peripherals, replaced hardcoded chest/shop/crafting/fishing mod lists with generic Harmony detection, propagated `ScrollWheelValue`, replaced mine-floor screenshot hack with `TranspilerMineFloorDraw`, and fixed hold-A crafting / QuickSave rollback / OGG stereo & LRU protection / large-modpack boot timeout.
+
+---
+
 ## [3.0.10] — 2026-12-13
 
 - **Fixed Load & Sleep Save Failure with SpaceCore (`0% JIT` + Harmony)**: Updated `sdv_harmony_allow_field` and `sdvWidenSingleMonoMethodFlags` in `ModGarden/HarmonyEngine.m` to widen `Family (4) → FamORAssem (5)` (`protected internal`) and `FamANDAssem (2) → Assembly (3)` (`internal`) instead of `Public (6)`. Keeps `IsPublic == false` so `XmlSerializer` never reflects non-`[XmlIgnore]` `protected` members (such as `StardewValley.NPC.extraDialogueMessageToAddThisMorning`), resolving `XmlConstructorInaccessible`, empty Load screen ("No Saved Games Found"), and infinite "Saving..." hangs while retaining full `[IgnoresAccessChecksTo]` access for `DMDASM` wrappers.

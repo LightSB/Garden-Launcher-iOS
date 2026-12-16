@@ -186,6 +186,7 @@ namespace SDVMobileControls
         public float ToolbarY { get; set; } = 0.50f;              // 0.0..1.0 vertical alignment when shorter than screen height
         public bool ShowToolHitLocation { get; set; } = false;    // Default OFF: red tool hit box disabled (green/red seed/furniture placement still shows!)
         public bool PureGamepadMode { get; set; } = false;        // Pure Gamepad Mode (disables virtual touch HUD & touch interceptors from boot)
+        public bool ShowGamepadCursor { get; set; } = true;       // Show cursor in menus & while steering R-Stick with a controller
         public bool LayoutMagnet { get; set; } = true;            // Magnetic snap + smart guides in Edit Layout (default ON!)
 
         // Normalized layout (0..1 of viewport) for Invisible Mode: Left Joystick Rect + 2 Right Vertical Rectangular Bars
@@ -767,6 +768,7 @@ namespace SDVMobileControls
                             sawToolHitbox2 = true;
                             break;
                         case "puregamepad": PureGamepadMode = ParseBool(v, PureGamepadMode); break;
+                        case "gpcursor": ShowGamepadCursor = ParseBool(v, true); break;
                         case "layoutmagnet": LayoutMagnet = ParseBool(v, true); break;
 
                         case "inv_joy_x": InvJoyX = ParseFloat(v, InvJoyX, 0.0f, 0.90f); break;
@@ -913,6 +915,7 @@ namespace SDVMobileControls
                 sb.AppendLine($"tby={ToolbarY.ToString("0.000", CultureInfo.InvariantCulture)}");
                 sb.AppendLine($"toolhitbox2={(ShowToolHitLocation ? 1 : 0)}");
                 sb.AppendLine($"puregamepad={(PureGamepadMode ? 1 : 0)}");
+                sb.AppendLine($"gpcursor={(ShowGamepadCursor ? 1 : 0)}");
                 sb.AppendLine($"layoutmagnet={(LayoutMagnet ? 1 : 0)}");
                 sb.AppendLine($"inv_joy_x={F(InvJoyX)}");
                 sb.AppendLine($"inv_joy_y={F(InvJoyY)}");

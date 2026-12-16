@@ -1604,7 +1604,7 @@ namespace SDVMobileControls
             var ext = ModEntry.ExternalInput;
             if (ext != null)
             {
-                ext.PollFrame(touchCount);
+                ext.PollFrame(touchCount, allowMenuStep: false);
                 _hasPhysicalGamePadState = ext.IsPhysicalGamepadActive;
                 if (_hasPhysicalGamePadState)
                     _lastPhysicalGamePadState = ext.CurrentGamePadState;
@@ -1757,7 +1757,7 @@ namespace SDVMobileControls
         /// - Anchors native green/red placement tiles (seeds, saplings, fertilizers, craftables, furniture)
         ///   to Game1.player.GetGrabTile() instead of stale PC mouse coordinates!
         /// </summary>
-        public void ApplyMobileCursorAndPlacementState(bool externalMouseActive)
+        public void ApplyMobileCursorAndPlacementState(bool externalMouseActive, bool externalGamepadActive = false, bool rightStickCursorActive = false)
         {
             if (Game1.options == null)
                 return;
@@ -1769,15 +1769,33 @@ namespace SDVMobileControls
                 return;
             }
 
-            // Hide software cursor sprite across gameplay (Game1.drawMouseCursor) AND all menus (IClickableMenu.drawMouse)
-            if (!Game1.options.hardwareCursor)
-                Game1.options.hardwareCursor = true;
-
             // Keep native Stardew green/red placement tile bounds active for seeds/saplings/fertilizers/placeables!
             // Suppress vanilla grab-tile furniture ghost while our direct drag-and-drop room preview is active (no double ghost!).
             bool showNativePlacement = !_furnPreviewActive;
             if (Game1.options.showPlacementTileForGamepad != showNativePlacement)
                 Game1.options.showPlacementTileForGamepad = showNativePlacement;
+
+            if (externalGamepadActive && _cfg.ShowGamepadCursor)
+            {
+                if (Game1.activeClickableMenu != null)
+                {
+                    if (Game1.options.hardwareCursor)
+                        Game1.options.hardwareCursor = false;
+                    Game1.mouseCursorTransparency = 1f;
+                    Game1.wasMouseVisibleThisFrame = true;
+                    return;
+                }
+                if (rightStickCursorActive || Game1.timerUntilMouseFade > 0)
+                {
+                    if (Game1.options.hardwareCursor)
+                        Game1.options.hardwareCursor = false;
+                    return;
+                }
+            }
+
+            // Hide software cursor sprite across gameplay (Game1.drawMouseCursor) AND all menus (IClickableMenu.drawMouse)
+            if (!Game1.options.hardwareCursor)
+                Game1.options.hardwareCursor = true;
 
             // Zero cursor transparency before Game1.drawMouseCursor() so wasMouseVisibleThisFrame == false ->
             // Game1.IsPerformingMousePlacement() == false -> GetPlacementGrabTile() uses Farmer.GetGrabTile()!

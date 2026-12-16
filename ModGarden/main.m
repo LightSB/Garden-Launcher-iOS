@@ -2384,6 +2384,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
         [_pane addArrangedSubview:mkSectionTitle(SDVL(@"External Controller & Keyboard", @"Tay cầm & Bàn phím ngoài"))];
         [_pane addArrangedSubview:mkGroupedRows(@[
             [self mkSettingsSwitchRow:SDVL(@"Auto-Hide on External Input", @"Tự ẩn nút khi dùng Tay cầm/Phím") icon:@"gamecontroller.fill" color:kTintPurple on:_mobileCfg.autoHideOnGamepad tag:50 info:SDVL(@"Automatically hides on-screen touch overlays whenever a controller, keyboard, or mouse is active.", @"Tự động ẩn bộ nút cảm ứng ảo ngay khi phát hiện tín hiệu từ tay cầm, bàn phím hoặc chuột ngoài.")],
+            [self mkSettingsSwitchRow:SDVL(@"Show Controller Cursor", @"Hiện con trỏ khi dùng Tay cầm") icon:@"cursorarrow" color:kTintBlue on:_mobileCfg.showGamepadCursor tag:55 info:SDVL(@"Shows Stardew Valley's in-game cursor in menus (Crafting, Inventory, Shop, Mod UI) and while steering the Right Stick with a controller. Turn OFF to hide the cursor.", @"Hiển thị con trỏ game trong menu (Chế tạo, Túi đồ, Cửa hàng, Mod UI) và khi di chuyển cần phải (R-Stick) bằng tay cầm. Tắt để ẩn con trỏ.")],
             [self mkSettingsSwitchRow:SDVL(@"Pure Gamepad Mode", @"Chế độ Tay cầm thuần") icon:@"gamecontroller.fill" color:kTintIndigo on:_mobileCfg.pureGamepadMode tag:54 info:SDVL(@"Completely disables virtual touch overlays at launch so your fingers never misfire while using a physical controller (Backbone, GameSir, Xbox, DualSense, Switch). Keeps CoreHaptics rumble, SnappyMenus, LB/RB tab & inventory switching, and R-Stick cursor. Reopen the app after changing.", @"Ngắt hoàn toàn lớp cảm ứng ảo ngay từ lúc khởi động để không chạm nhầm khi dùng tay cầm (Backbone, GameSir, Xbox, DualSense, Switch). Giữ nguyên rung CoreHaptics, SnappyMenus, chuyển tab/khung rương bằng LB/RB và con trỏ R-Stick. Mở lại app sau khi đổi.")]
         ], 48)];
 
@@ -3678,6 +3679,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
             case 52: _mobileCfg.respectMuteSwitch = sw.isOn; break;
             case 53: _mobileCfg.showToolHitLocation = sw.isOn; break;
             case 54: _mobileCfg.pureGamepadMode = sw.isOn; break;
+            case 55: _mobileCfg.showGamepadCursor = sw.isOn; break;
             case 56: _mobileCfg.pcKeySyncHud = sw.isOn; break;
         }
         [_mobileCfg saveToDocuments:_root.path];

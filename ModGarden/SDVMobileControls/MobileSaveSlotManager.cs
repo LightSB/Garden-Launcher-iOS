@@ -447,12 +447,29 @@ namespace SDVMobileControls
                     bridge.InvalidateQuickSaveCache();
                 }
 
-                // Clean up rollback backup once files are safely in place
-                try { if (Directory.Exists(restoreBakDir)) Directory.Delete(restoreBakDir, recursive: true); } catch { }
-                restoreBakDir = null;
+                // 3. Trigger QuickSaveManager.QuickLoad() BEFORE deleting rollback backup!
+                //    If QuickLoad fails, restore targetSaveDir cleanly so live save data is never lost or corrupted.
+                bool loaded = bridge.TryQuickLoad(out message);
+                if (loaded)
+                {
+                    try { if (Directory.Exists(restoreBakDir)) Directory.Delete(restoreBakDir, recursive: true); } catch { }
+                    restoreBakDir = null;
+                    return true;
+                }
 
-                // 3. Trigger QuickSaveManager.QuickLoad() for seamless clean reload!
-                return bridge.TryQuickLoad(out message);
+                if (!string.IsNullOrEmpty(restoreBakDir) && Directory.Exists(restoreBakDir) && !string.IsNullOrEmpty(targetSaveDir))
+                {
+                    try
+                    {
+                        CopyDirectoryRecursive(restoreBakDir, targetSaveDir, skipTempOld: false);
+                        CleanStaleTargetEntries(restoreBakDir, targetSaveDir);
+                        Directory.Delete(restoreBakDir, recursive: true);
+                        bridge.InvalidateQuickSaveCache();
+                    }
+                    catch { }
+                    restoreBakDir = null;
+                }
+                return false;
             }
             catch (Exception ex)
             {
