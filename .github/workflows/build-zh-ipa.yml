@@ -70,10 +70,12 @@ jobs:
             -Wl,-headerpad,0x800 \
             build/Embedded.o build/miniz.o build/stb_vorbis.o \
             -framework Foundation -framework CoreFoundation \
-            -framework UIKit -framework QuartzCore -framework AVFoundation \
+            -framework CoreGraphics -framework UIKit -framework QuartzCore \
+            -framework AVFoundation -framework WebKit -framework Security \
+            -framework SystemConfiguration \
             -framework PhotosUI -framework GameController \
             -framework UniformTypeIdentifiers -weak_framework CoreHaptics \
-            -lobjc -lz -lcompression \
+            -lobjc -lc++ -lz -lsqlite3 -lcompression \
             -o build/SDVModGarden
           file build/SDVModGarden
           # Sanity: Chinese strings must be inside the binary
