@@ -1,35 +1,32 @@
 {
-  "version": "3.0.12",
-  "build": 30012,
-  "min_ipa_build": 30012,
-  "date": "2026-12-16",
+  "version": "3.0.13",
+  "build": 30013,
+  "min_ipa_build": 30013,
+  "date": "2026-12-18",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.12",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.12/Garden-Launcher-3.0.12-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.13",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "• Fixed shader lighting (MGFX9 LEB128 + VerticalToolbar SpriteBatch), black loading screens; full launch exception logs.",
-    "• Restored Bug Report tab: images only, up to 3 photos + ZIP logs → Discord Forum #bug-reports.",
-    "• Garden Menu: auto-pause, responsive sidebar; fixed trailing Toggle/Delete buttons for long Mod Library names.",
-    "• Edit Layout: higher-contrast buttons, 1-tap Auto-Arrange, uniform auto-added PC mod key sizes."
+    "• Chest & Inventory: Fixed item duping, 0-stack ghosts, stuck cursor items, full-backpack ground drops, >72-slot InventorySlice deletion, false rightClick routing, paginated slots, and X1/1/2 mode persistence.",
+    "• ARM64 JIT Harmony IL Sanitizer: Fixed SpaceCore NPC.draw InvalidProgramException via forward ConsumerNeedsInt32 tracing, Pass 2 unary conv.i4 guard, and branch/switch/EH target protection.",
+    "• iOS 26/27 TXM & Bug Report: Multi-slab TXM Mode 5 pool (96–128 MB demand-paged) + __PAGEZERO null-write guards fixing _mono_codegen SIGSEGV; bundled jit-status.log & harmony-status.log in bug reports."
   ],
   "summary_en": [
-    "• Fixed shader lighting (MGFX9 LEB128 + VerticalToolbar SpriteBatch), black loading screens; full launch exception logs.",
-    "• Restored Bug Report tab: images only, up to 3 photos + ZIP logs → Discord Forum #bug-reports.",
-    "• Garden Menu: auto-pause, responsive sidebar; fixed trailing Toggle/Delete buttons for long Mod Library names.",
-    "• Edit Layout: higher-contrast buttons, 1-tap Auto-Arrange, uniform auto-added PC mod key sizes."
+    "• Chest & Inventory: Fixed item duping, 0-stack ghosts, stuck cursor items, full-backpack ground drops, >72-slot InventorySlice deletion, false rightClick routing, paginated slots, and X1/1/2 mode persistence.",
+    "• ARM64 JIT Harmony IL Sanitizer: Fixed SpaceCore NPC.draw InvalidProgramException via forward ConsumerNeedsInt32 tracing, Pass 2 unary conv.i4 guard, and branch/switch/EH target protection.",
+    "• iOS 26/27 TXM & Bug Report: Multi-slab TXM Mode 5 pool (96–128 MB demand-paged) + __PAGEZERO null-write guards fixing _mono_codegen SIGSEGV; bundled jit-status.log & harmony-status.log in bug reports."
   ],
   "summary_vi": [
-    "• Sửa ánh sáng shader (MGFX9 LEB128 + VerticalToolbar SpriteBatch), màn hình tải đen; ghi đầy đủ lỗi khởi chạy.",
-    "• Mở lại tab Báo lỗi: chỉ ảnh, tối đa 3 ảnh + ZIP nhật ký → Discord Forum #bug-reports.",
-    "• Garden Menu: tự tạm dừng, thanh bên thích ứng; cố định nút Bật/Tắt và Xóa ở cuối hàng tên mod dài.",
-    "• Sửa bố cục: nút tương phản cao, Tự sắp xếp 1 chạm, đồng bộ cỡ phím mod PC tự thêm."
+    "• Rương & Túi đồ: Sửa nhân đôi vật phẩm, vật phẩm 0-stack ảo, kẹt con trỏ heldItem, rơi đồ khi đầy túi, mất đồ ở rương >72 ô (InventorySlice), lỗi định tuyến rightClick, phân trang ô và giữ chế độ X1/1/2.",
+    "• ARM64 JIT Harmony IL Sanitizer: Sửa lỗi SpaceCore NPC.draw InvalidProgramException bằng truy vết ngăn xếp ConsumerNeedsInt32, chặn unary conv.i4 ở Pass 2 và bảo vệ đích branch/switch/EH.",
+    "• iOS 26/27 TXM & Báo lỗi: Mở rộng TXM Mode 5 đa khối (96–128 MB demand-paged) + chặn ghi null __PAGEZERO sửa SIGSEGV _mono_codegen; đính kèm jit-status.log & harmony-status.log trong báo lỗi."
   ]
 }

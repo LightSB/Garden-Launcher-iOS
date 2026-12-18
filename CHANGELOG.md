@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.13] — 2026-12-18
+
+- **Chest & Inventory (`MobileInventoryShopHelper.cs`)**: Fixed item duplication, ghost 0-stack items, stuck cursor `heldItem`, ground drops when backpack is full, silent deletion on `InventorySlice` (>72-slot chests), false-positive `InventoryMenu.rightClick` native routing, paginated `cc.name` slot indexing, and `X1`/`1/2` mode persistence across `Chest.ShowMenu()`.
+- **ARM64 JIT Harmony IL Sanitizer (`patch_harmony_v3`)**: Fixed `SpaceCore` `NPC.draw` `InvalidProgramException` on ARM64 JIT via forward stack-depth `ConsumerNeedsInt32` tracing, unary `conv.i4` guard in Pass 2 Case B, and branch/switch/EH target protection.
+- **iOS 26/27 TXM Mirrored Pool (`main_jit.m`) & Bug Report (`BugReport.m`)**: Expanded TXM Mode 5 to a multi-slab pool (96–128 MB demand-paged before detach) + `__PAGEZERO` null-write guards eliminating `_mono_codegen -> _jbzer0` `SIGSEGV`; bundled `jit-status.log` & `harmony-status.log` in in-app bug reports.
+
+---
+
 ## [3.0.12] — 2026-12-16
 
 - Fixed shader lighting (MGFX9 LEB128 + VerticalToolbar SpriteBatch), black loading screens; full launch exception logs.

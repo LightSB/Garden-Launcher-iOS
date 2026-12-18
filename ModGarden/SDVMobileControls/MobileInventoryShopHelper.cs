@@ -140,6 +140,7 @@ namespace SDVMobileControls
             ClosePopup();
             ResetTouch();
             ClearSelection();
+            _trackedMenu = null;
             _dragHoverCacheValid = false;
             _shopScrollVel = 0f;
             TapMode = ChestTapMode.FullStack;
@@ -346,6 +347,18 @@ namespace SDVMobileControls
             return false;
         }
 
+        private static bool IsSameChestMenu(IClickableMenu prevMenu, IClickableMenu nextMenu)
+        {
+            if (prevMenu is ItemGrabMenu prevGrab && nextMenu is ItemGrabMenu nextGrab)
+            {
+                if (prevGrab.sourceItem != null && ReferenceEquals(prevGrab.sourceItem, nextGrab.sourceItem))
+                    return true;
+                if (prevGrab.context != null && ReferenceEquals(prevGrab.context, nextGrab.context))
+                    return true;
+            }
+            return false;
+        }
+
         public bool Update(
             IClickableMenu activeMenu,
             TouchCollection touches,
@@ -364,11 +377,13 @@ namespace SDVMobileControls
 
             if (activeMenu != _trackedMenu)
             {
+                bool sameChestMenu = IsSameChestMenu(_trackedMenu, activeMenu);
                 _trackedMenu = activeMenu;
                 ResetTouch();
                 ClearSelection();
                 _shopScrollVel = 0f;
-                TapMode = ChestTapMode.FullStack;
+                if (!sameChestMenu)
+                    TapMode = ChestTapMode.FullStack;
             }
 
             // Consume lingering touch release after popup dismiss/confirm
@@ -1319,7 +1334,9 @@ namespace SDVMobileControls
                     }
 
                     // Intercept ANY occupied slot cleanly (never sticks to mouse cursor!)
-                    if (it != null && Game1.player.CursorSlotItem == null)
+                    bool hasActiveHeldItem = (Game1.player?.CursorSlotItem != null) ||
+                                             (isChestMenu && (ownerMenu as ItemGrabMenu)?.heldItem != null);
+                    if (it != null && !hasActiveHeldItem)
                     {
                         _touchId = tl.Id;
                         _touchStartVp = vp;
@@ -1447,20 +1464,25 @@ namespace SDVMobileControls
                                 }
                                 Point sc = srcInv.inventory[srcSlot].bounds.Center;
                                 try { grabTrash.receiveLeftClick(sc.X, sc.Y, true); } catch { }
-                                if (grabTrash.heldItem != null && grabTrash.heldItem.canBeTrashed())
+                                Item liveHeld = ExtractLiveGrabHeldItem(grabTrash, out ItemGrabMenu liveTrashGrab, out _);
+                                if (liveHeld != null && liveHeld.canBeTrashed())
                                 {
-                                    Item toTrash = grabTrash.heldItem;
-                                    grabTrash.heldItem = null;
-                                    try { Utility.trashItem(toTrash); } catch { }
+                                    try { liveHeld.onDetachedFromParent(); } catch { }
+                                    try { Utility.trashItem(liveHeld); } catch { }
                                 }
-                                else if (grabTrash.heldItem != null)
+                                else if (liveHeld != null)
                                 {
-                                    RescueHeldItemToPlayer(grabTrash.heldItem);
-                                    grabTrash.heldItem = null;
+                                    try { liveHeld.onDetachedFromParent(); } catch { }
+                                    if (!TryRestoreItemToChest(liveTrashGrab ?? grabTrash, liveTrashGrab?.ItemsToGrabMenu ?? srcInv, srcSlot, liveHeld))
+                                        RescueHeldItemToPlayer(liveHeld);
                                 }
                                 return true;
                             }
-                            SetItemAt(srcInv, srcSlot, null);
+                            if (!TrySetItemAt(srcInv, srcSlot, null))
+                            {
+                                try { Game1.playSound("cancel"); } catch { }
+                                return true;
+                            }
                             try { item.onDetachedFromParent(); } catch { }
                             if (grabTrash.behaviorOnItemGrab != null &&
                                 grabTrash.behaviorOnItemGrab.Method?.DeclaringType != typeof(StardewValley.Objects.Chest))
@@ -1759,14 +1781,10 @@ namespace SDVMobileControls
             typeof(StardewValley.Objects.Chest).GetMethod(nameof(StardewValley.Objects.Chest.grabItemFromChest), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(Item), typeof(Farmer) }, null);
         private static readonly MethodInfo InventoryMenuLeftClickMethod =
             typeof(InventoryMenu).GetMethod(nameof(InventoryMenu.leftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(Item), typeof(bool) }, null);
-        private static readonly MethodInfo InventoryMenuRightClickMethod =
-            typeof(InventoryMenu).GetMethod(nameof(InventoryMenu.rightClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(Item), typeof(bool), typeof(bool) }, null);
         private static readonly MethodInfo InventoryPageReceiveLeftClickMethod =
             typeof(InventoryPage).GetMethod(nameof(InventoryPage.receiveLeftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
         private static readonly MethodInfo MenuWithInvReceiveLeftClickMethod =
             typeof(MenuWithInventory).GetMethod(nameof(MenuWithInventory.receiveLeftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
-        private static readonly MethodInfo MenuWithInvReceiveRightClickMethod =
-            typeof(MenuWithInventory).GetMethod(nameof(MenuWithInventory.receiveRightClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
         private static readonly MethodInfo ShopReceiveLeftClickMethod =
             typeof(ShopMenu).GetMethod(nameof(ShopMenu.receiveLeftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
         private static readonly MethodInfo CraftReceiveLeftClickMethod =
@@ -1777,16 +1795,21 @@ namespace SDVMobileControls
             ModEntry.HasExternalHarmonyPatches(ChestGrabFromInvMethod) ||
             ModEntry.HasExternalHarmonyPatches(ChestGrabFromChestMethod) ||
             ModEntry.HasExternalHarmonyPatches(InventoryMenuLeftClickMethod) ||
-            ModEntry.HasExternalHarmonyPatches(InventoryMenuRightClickMethod) ||
-            ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveLeftClickMethod) ||
-            ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveRightClickMethod);
+            ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveLeftClickMethod);
 
         internal static bool HasExternalInventoryMenuPatches() =>
             ModEntry.HasExternalHarmonyPatches(InventoryPageReceiveLeftClickMethod) ||
             ModEntry.HasExternalHarmonyPatches(CraftReceiveLeftClickMethod) ||
-            ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveLeftClickMethod) ||
-            ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveRightClickMethod) ||
-            ModEntry.HasExternalHarmonyPatches(InventoryMenuRightClickMethod);
+            ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveLeftClickMethod);
+
+        private static bool IsCustomInventoryWrapper(IList<Item> actualInventory)
+        {
+            if (actualInventory == null) return false;
+            Assembly invAsm = actualInventory.GetType().Assembly;
+            return invAsm != typeof(Game1).Assembly &&
+                   invAsm != typeof(List<Item>).Assembly &&
+                   invAsm != typeof(Netcode.NetObjectList<Item>).Assembly;
+        }
 
         internal static bool IsChestMenuModdedOrPatched(ItemGrabMenu grab)
         {
@@ -1795,8 +1818,18 @@ namespace SDVMobileControls
             {
                 if (grab.GetType().Assembly != typeof(Game1).Assembly)
                     return true;
-                if (grab.ItemsToGrabMenu != null && grab.ItemsToGrabMenu.GetType().Assembly != typeof(Game1).Assembly)
-                    return true;
+                if (grab.ItemsToGrabMenu != null)
+                {
+                    if (grab.ItemsToGrabMenu.GetType().Assembly != typeof(Game1).Assembly)
+                        return true;
+                    if (IsCustomInventoryWrapper(grab.ItemsToGrabMenu.actualInventory))
+                        return true;
+                    StardewValley.Objects.Chest chest =
+                        grab.sourceItem as StardewValley.Objects.Chest ??
+                        grab.context as StardewValley.Objects.Chest;
+                    if (chest != null && chest.GetActualCapacity() > grab.ItemsToGrabMenu.capacity)
+                        return true;
+                }
                 return HasExternalChestPatches();
             }
             catch { return false; }
@@ -1811,9 +1844,7 @@ namespace SDVMobileControls
                     return true;
                 return ModEntry.HasExternalHarmonyPatches(ShopReceiveLeftClickMethod) ||
                        ModEntry.HasExternalHarmonyPatches(ShopTryPurchaseMethod) ||
-                       ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveLeftClickMethod) ||
-                       ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveRightClickMethod) ||
-                       ModEntry.HasExternalHarmonyPatches(InventoryMenuRightClickMethod);
+                       ModEntry.HasExternalHarmonyPatches(MenuWithInvReceiveLeftClickMethod);
             }
             catch { return false; }
         }
@@ -1912,25 +1943,51 @@ namespace SDVMobileControls
             if (dstItem == null)
             {
                 // Detach from source FIRST so NetFields.Parent stays bound to dstInv!
-                SetItemAt(srcInv, srcSlot, null);
+                if (!TrySetItemAt(srcInv, srcSlot, null))
+                {
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
                 try { srcItem.onDetachedFromParent(); } catch { }
-                SetItemAt(dstInv, dstSlot, srcItem);
-                try { Game1.playSound("stoneStep"); } catch { }
+                if (TrySetItemAt(dstInv, dstSlot, srcItem))
+                {
+                    try { Game1.playSound("stoneStep"); } catch { }
+                }
+                else
+                {
+                    // Destination rejected the write (e.g., InventorySlice empty slot past _source.Count) -> roll back cleanly!
+                    if (!TrySetItemAt(srcInv, srcSlot, srcItem))
+                    {
+                        bool restored = grab != null && srcInv == grab.ItemsToGrabMenu &&
+                                        TryRestoreItemToChest(grab, srcInv, srcSlot, srcItem);
+                        if (!restored)
+                            RescueHeldItemToPlayer(srcItem);
+                    }
+                    try { Game1.playSound("cancel"); } catch { }
+                }
             }
             else if (dstItem is Tool dstTool && dstTool.AttachmentSlotsCount > 0 && srcItem is StardewValley.Object srcObj && dstTool.canThisBeAttached(srcObj))
             {
                 // Bug #48: Detach NetField parent BEFORE Tool.attach() and NEVER write swapped bait/tackle back into a read-only chest!
                 bool srcIsReadOnlyChest = grab != null && srcInv == grab.ItemsToGrabMenu && !CanDepositIntoGrabMenu(grab);
-                SetItemAt(srcInv, srcSlot, null);
+                if (!TrySetItemAt(srcInv, srcSlot, null))
+                {
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
                 try { srcObj.onDetachedFromParent(); } catch { }
                 StardewValley.Object swapped = dstTool.attach(srcObj);
                 if (swapped != null)
                 {
                     try { swapped.onDetachedFromParent(); } catch { }
-                    if (srcLockedStranded || srcIsReadOnlyChest)
-                        RescueHeldItemToPlayer(swapped);
-                    else
-                        SetItemAt(srcInv, srcSlot, swapped);
+                    if (srcLockedStranded || srcIsReadOnlyChest || !TrySetItemAt(srcInv, srcSlot, swapped))
+                    {
+                        bool restored = !srcLockedStranded && !srcIsReadOnlyChest &&
+                                        grab != null && srcInv == grab.ItemsToGrabMenu &&
+                                        TryRestoreItemToChest(grab, srcInv, srcSlot, swapped);
+                        if (!restored)
+                            RescueHeldItemToPlayer(swapped);
+                    }
                 }
                 try { Game1.playSound("button1"); } catch { }
             }
@@ -1943,16 +2000,24 @@ namespace SDVMobileControls
                 }
                 // Bug #48: Detach NetField parent BEFORE Tool.attach() and NEVER write swapped bait/tackle back into a read-only chest!
                 bool dstIsReadOnlyChest = grab != null && dstInv == grab.ItemsToGrabMenu && !CanDepositIntoGrabMenu(grab);
-                SetItemAt(dstInv, dstSlot, null);
+                if (!TrySetItemAt(dstInv, dstSlot, null))
+                {
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
                 try { dstObj.onDetachedFromParent(); } catch { }
                 StardewValley.Object swapped = srcTool.attach(dstObj);
                 if (swapped != null)
                 {
                     try { swapped.onDetachedFromParent(); } catch { }
-                    if (dstIsReadOnlyChest)
-                        RescueHeldItemToPlayer(swapped);
-                    else
-                        SetItemAt(dstInv, dstSlot, swapped);
+                    if (dstIsReadOnlyChest || !TrySetItemAt(dstInv, dstSlot, swapped))
+                    {
+                        bool restored = !dstIsReadOnlyChest &&
+                                        grab != null && dstInv == grab.ItemsToGrabMenu &&
+                                        TryRestoreItemToChest(grab, dstInv, dstSlot, swapped);
+                        if (!restored)
+                            RescueHeldItemToPlayer(swapped);
+                    }
                 }
                 try { Game1.playSound("button1"); } catch { }
             }
@@ -1973,13 +2038,42 @@ namespace SDVMobileControls
                     return;
                 }
                 if (dstItem.Stack <= 0) dstItem.Stack = 1;
-                SetItemAt(srcInv, srcSlot, null);
-                SetItemAt(dstInv, dstSlot, null);
+                if (!TrySetItemAt(srcInv, srcSlot, null))
+                {
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
+                if (!TrySetItemAt(dstInv, dstSlot, null))
+                {
+                    if (!TrySetItemAt(srcInv, srcSlot, srcItem))
+                    {
+                        bool restored = grab != null && srcInv == grab.ItemsToGrabMenu &&
+                                        TryRestoreItemToChest(grab, srcInv, srcSlot, srcItem);
+                        if (!restored)
+                            RescueHeldItemToPlayer(srcItem);
+                    }
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
                 try { srcItem.onDetachedFromParent(); } catch { }
                 try { dstItem.onDetachedFromParent(); } catch { }
-                SetItemAt(dstInv, dstSlot, srcItem);
-                SetItemAt(srcInv, srcSlot, dstItem);
-                try { Game1.playSound("stoneStep"); } catch { }
+                bool placedDst = TrySetItemAt(dstInv, dstSlot, srcItem);
+                bool placedSrc = TrySetItemAt(srcInv, srcSlot, dstItem);
+                if (!placedDst)
+                {
+                    bool restored = (!placedSrc && TrySetItemAt(srcInv, srcSlot, srcItem)) ||
+                                    (grab != null && srcInv == grab.ItemsToGrabMenu && TryRestoreItemToChest(grab, srcInv, srcSlot, srcItem));
+                    if (!restored)
+                        RescueHeldItemToPlayer(srcItem);
+                }
+                if (!placedSrc)
+                {
+                    bool restored = (!placedDst && TrySetItemAt(dstInv, dstSlot, dstItem)) ||
+                                    (grab != null && dstInv == grab.ItemsToGrabMenu && TryRestoreItemToChest(grab, dstInv, dstSlot, dstItem));
+                    if (!restored)
+                        RescueHeldItemToPlayer(dstItem);
+                }
+                try { Game1.playSound(placedDst && placedSrc ? "stoneStep" : "cancel"); } catch { }
             }
         }
 
@@ -2044,10 +2138,186 @@ namespace SDVMobileControls
             catch { }
         }
 
+        private static Item ExtractLiveGrabHeldItem(ItemGrabMenu oldGrab, out ItemGrabMenu liveGrab, out bool menuReplaced)
+        {
+            liveGrab = Game1.activeClickableMenu as ItemGrabMenu;
+            menuReplaced = !ReferenceEquals(liveGrab, oldGrab);
+
+            if (menuReplaced && oldGrab != null)
+                oldGrab.heldItem = null;
+
+            Item held = menuReplaced ? liveGrab?.heldItem : oldGrab?.heldItem;
+            if (menuReplaced)
+            {
+                if (liveGrab != null)
+                    liveGrab.heldItem = null;
+            }
+            else if (oldGrab != null)
+            {
+                oldGrab.heldItem = null;
+            }
+
+            if (held != null && held.Stack <= 0 && held.maximumStackSize() > 1)
+                return null;
+
+            return held;
+        }
+
+        private static bool TryRestoreItemToChest(ItemGrabMenu liveGrab, InventoryMenu liveChestInv, int preferredSlot, Item item)
+        {
+            if (item == null) return true;
+            try { item.onDetachedFromParent(); } catch { }
+
+            StardewValley.Objects.Chest chest =
+                liveGrab?.sourceItem as StardewValley.Objects.Chest ??
+                liveGrab?.context as StardewValley.Objects.Chest;
+
+            // 1. Restore directly to preferred slot only if currently empty (never overwrite shifted items!)
+            if (liveChestInv != null && preferredSlot >= 0 && IsSlotUnlocked(liveChestInv, preferredSlot) && GetItemAt(liveChestInv, preferredSlot) == null)
+            {
+                if (TrySetItemAt(liveChestInv, preferredSlot, item))
+                    return true;
+            }
+
+            // 2. Stack / fill / append via verified AddItemToInventoryMenu
+            if (liveChestInv != null)
+            {
+                int rem = AddItemToInventoryMenu(liveChestInv, item, out _, chest);
+                if (rem <= 0)
+                    return true;
+                item.Stack = rem;
+            }
+
+            // 3. Direct bounded append onto liveChestInv.actualInventory
+            if (liveChestInv?.actualInventory != null)
+            {
+                try
+                {
+                    int maxCap = chest != null ? Math.Max(liveChestInv.capacity, chest.GetActualCapacity()) : liveChestInv.capacity;
+                    if (liveChestInv.actualInventory.Count < maxCap)
+                    {
+                        item.onDetachedFromParent();
+                        liveChestInv.actualInventory.Add(item);
+                        for (int k = liveChestInv.actualInventory.Count - 1; k >= 0; k--)
+                        {
+                            if (ReferenceEquals(liveChestInv.actualInventory[k], item))
+                                return true;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // 4. Direct Chest.addItem fallback
+            if (chest != null)
+            {
+                try
+                {
+                    item.onDetachedFromParent();
+                    Item rem = chest.addItem(item);
+                    if (rem == null)
+                        return true;
+                    if (!ReferenceEquals(rem, item))
+                        item.Stack = rem.Stack;
+                }
+                catch { }
+            }
+
+            return false;
+        }
+
+        private static void RestorePartialWithdrawSrcItem(ItemGrabMenu liveGrab, InventoryMenu liveSrcInv, int srcSlot, Item srcItem)
+        {
+            if (srcItem == null) return;
+            try { srcItem.onDetachedFromParent(); } catch { }
+
+            StardewValley.Objects.Chest chest =
+                liveGrab?.sourceItem as StardewValley.Objects.Chest ??
+                liveGrab?.context as StardewValley.Objects.Chest;
+
+            // 1. Bounded Insert at resolved data slot (preserves slot order after Chest.clearNulls() shifts items!)
+            if (liveSrcInv?.actualInventory != null)
+            {
+                int dataSlot = ResolveDataSlotIndex(liveSrcInv, srcSlot);
+                try
+                {
+                    if (dataSlot >= 0 && dataSlot <= liveSrcInv.actualInventory.Count)
+                    {
+                        liveSrcInv.actualInventory.Insert(dataSlot, srcItem);
+                        if (ReferenceEquals(GetItemAt(liveSrcInv, srcSlot), srcItem))
+                            return;
+                        for (int k = 0; k < liveSrcInv.actualInventory.Count; k++)
+                        {
+                            if (ReferenceEquals(liveSrcInv.actualInventory[k], srcItem))
+                                return;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // 2. AddItemToInventoryMenu (verified)
+            if (liveSrcInv != null)
+            {
+                int rem = AddItemToInventoryMenu(liveSrcInv, srcItem, out _, chest);
+                if (rem <= 0)
+                    return;
+                srcItem.Stack = rem;
+            }
+
+            // 3. Direct actualInventory.Add fallback (verified)
+            if (liveSrcInv?.actualInventory != null)
+            {
+                try
+                {
+                    srcItem.onDetachedFromParent();
+                    liveSrcInv.actualInventory.Add(srcItem);
+                    for (int k = liveSrcInv.actualInventory.Count - 1; k >= 0; k--)
+                    {
+                        if (ReferenceEquals(liveSrcInv.actualInventory[k], srcItem))
+                            return;
+                    }
+                }
+                catch { }
+            }
+
+            // 4. Direct Chest.addItem fallback
+            if (chest != null)
+            {
+                try
+                {
+                    srcItem.onDetachedFromParent();
+                    Item rem = chest.addItem(srcItem);
+                    if (rem == null)
+                        return;
+                    srcItem = rem;
+                }
+                catch { }
+            }
+
+            // 5. Last resort: rescue to player
+            RescueHeldItemToPlayer(srcItem);
+        }
+
         private static bool TryNativeGrabSlotTransfer(ItemGrabMenu grab, InventoryMenu srcInv, int srcSlot, Item srcItem, int qty, bool fromPlayerToChest)
         {
             if (grab == null || srcInv?.inventory == null || srcSlot < 0 || srcSlot >= srcInv.inventory.Count || srcItem == null)
                 return false;
+
+            // Pre-check full backpack on withdraw so we never touch the chest or drop items on the floor!
+            if (!fromPlayerToChest && !IsSpecialRewardGrabItem(srcItem) && Game1.player != null)
+            {
+                try
+                {
+                    Item probe = srcItem.getOne();
+                    if (probe != null && !Game1.player.couldInventoryAcceptThisItem(probe))
+                    {
+                        try { Game1.playSound("cancel"); } catch { }
+                        return true;
+                    }
+                }
+                catch { }
+            }
 
             if (grab.heldItem != null)
             {
@@ -2062,15 +2332,40 @@ namespace SDVMobileControls
             if (moveQty >= curStack)
             {
                 try { grab.receiveLeftClick(slotCenter.X, slotCenter.Y, true); } catch { }
-                if (grab.heldItem != null)
+                Item liveHeld = ExtractLiveGrabHeldItem(grab, out ItemGrabMenu liveGrab, out bool menuReplaced);
+                if (liveHeld != null)
                 {
-                    Item leftover = grab.heldItem;
-                    grab.heldItem = null;
-                    try { leftover.onDetachedFromParent(); } catch { }
-                    if (fromPlayerToChest && GetItemAt(srcInv, srcSlot) == null)
-                        SetItemAt(srcInv, srcSlot, leftover);
+                    try { liveHeld.onDetachedFromParent(); } catch { }
+                    if (fromPlayerToChest)
+                    {
+                        InventoryMenu livePlayerInv = (menuReplaced && liveGrab != null) ? (liveGrab.inventory ?? srcInv) : srcInv;
+                        if (GetItemAt(livePlayerInv, srcSlot) == null && TrySetItemAt(livePlayerInv, srcSlot, liveHeld))
+                        {
+                            // restored back to original backpack slot
+                        }
+                        else
+                        {
+                            RescueHeldItemToPlayer(liveHeld);
+                        }
+                    }
                     else
-                        RescueHeldItemToPlayer(leftover);
+                    {
+                        int heldBefore = Math.Max(1, liveHeld.Stack);
+                        Item rem = liveHeld;
+                        if (Game1.player != null)
+                        {
+                            try { rem = Game1.player.addItemToInventory(liveHeld); } catch { rem = liveHeld; }
+                        }
+                        if (rem != null)
+                        {
+                            bool nothingMoved = (rem.Stack >= curStack && heldBefore >= curStack);
+                            InventoryMenu liveChestInv = (menuReplaced && liveGrab != null) ? (liveGrab.ItemsToGrabMenu ?? srcInv) : srcInv;
+                            if (!TryRestoreItemToChest(liveGrab ?? grab, liveChestInv, srcSlot, rem))
+                                RescueHeldItemToPlayer(rem);
+                            if (nothingMoved)
+                                try { Game1.playSound("cancel"); } catch { }
+                        }
+                    }
                 }
                 return true;
             }
@@ -2080,26 +2375,69 @@ namespace SDVMobileControls
             // Never overwrite an unrelated shifted item at srcSlot; instead re-insert srcItem at srcSlot!
             Item partial = srcItem.getOne();
             partial.Stack = moveQty;
+            if (!TrySetItemAt(srcInv, srcSlot, partial))
+            {
+                try { Game1.playSound("cancel"); } catch { }
+                return true;
+            }
+
             int consumed = 0;
             bool restoreFull = true;
+            ItemGrabMenu liveGrabAfter = grab;
+            bool menuReplacedAfter = false;
+            int resolvedSrcSlot = ResolveDataSlotIndex(srcInv, srcSlot);
             try
             {
-                SetItemAt(srcInv, srcSlot, partial);
                 grab.receiveLeftClick(slotCenter.X, slotCenter.Y, true);
-                Item after = GetItemAt(srcInv, srcSlot);
-                Item heldLeft = grab.heldItem;
-                grab.heldItem = null;
+                Item heldLeft = ExtractLiveGrabHeldItem(grab, out liveGrabAfter, out menuReplacedAfter);
+                InventoryMenu liveSrcCheck = (menuReplacedAfter && liveGrabAfter != null)
+                    ? (fromPlayerToChest ? (liveGrabAfter.inventory ?? srcInv) : (liveGrabAfter.ItemsToGrabMenu ?? srcInv))
+                    : srcInv;
+                Item after = GetItemAt(liveSrcCheck, srcSlot);
 
                 int returnedCount = 0;
                 if (ReferenceEquals(after, partial))
                     returnedCount += Math.Max(0, after.Stack);
+
+                // If a full chest returned `partial` into another backpack slot, reclaim it so we don't split the stack!
+                if (fromPlayerToChest && Game1.player?.Items != null)
+                {
+                    for (int k = 0; k < Game1.player.Items.Count; k++)
+                    {
+                        if (k == resolvedSrcSlot) continue;
+                        if (ReferenceEquals(Game1.player.Items[k], partial))
+                        {
+                            returnedCount += Math.Max(0, partial.Stack);
+                            Game1.player.Items[k] = null;
+                        }
+                    }
+                }
+
                 if (heldLeft != null)
                 {
                     try { heldLeft.onDetachedFromParent(); } catch { }
-                    if (fromPlayerToChest && heldLeft.canStackWith(srcItem))
-                        returnedCount += Math.Max(0, heldLeft.Stack);
+                    if (fromPlayerToChest)
+                    {
+                        if (heldLeft.canStackWith(srcItem))
+                            returnedCount += Math.Max(0, heldLeft.Stack);
+                        else
+                            RescueHeldItemToPlayer(heldLeft);
+                    }
                     else
-                        RescueHeldItemToPlayer(heldLeft);
+                    {
+                        Item rem = heldLeft;
+                        if (Game1.player != null)
+                        {
+                            try { rem = Game1.player.addItemToInventory(heldLeft); } catch { rem = heldLeft; }
+                        }
+                        if (rem != null)
+                        {
+                            if (rem.canStackWith(srcItem))
+                                returnedCount += Math.Max(0, rem.Stack);
+                            else if (!TryRestoreItemToChest(liveGrabAfter ?? grab, liveSrcCheck, srcSlot, rem))
+                                RescueHeldItemToPlayer(rem);
+                        }
+                    }
                 }
 
                 consumed = Math.Clamp(moveQty - returnedCount, 0, moveQty);
@@ -2111,34 +2449,36 @@ namespace SDVMobileControls
             }
             finally
             {
+                InventoryMenu liveSrcInv = (menuReplacedAfter && liveGrabAfter != null)
+                    ? (fromPlayerToChest ? (liveGrabAfter.inventory ?? srcInv) : (liveGrabAfter.ItemsToGrabMenu ?? srcInv))
+                    : srcInv;
                 int newStack = restoreFull ? curStack : Math.Max(0, curStack - consumed);
-                Item slotNow = GetItemAt(srcInv, srcSlot);
+                Item slotNow = GetItemAt(liveSrcInv, srcSlot);
                 if (newStack > 0)
                 {
                     srcItem.Stack = newStack;
+                    try { srcItem.onDetachedFromParent(); } catch { }
                     if (slotNow == null || ReferenceEquals(slotNow, partial) || ReferenceEquals(slotNow, srcItem))
                     {
-                        if (IsSlotUnlocked(srcInv, srcSlot))
-                            SetItemAt(srcInv, srcSlot, srcItem);
-                        else
-                            RescueHeldItemToPlayer(srcItem);
+                        bool placed = IsSlotUnlocked(liveSrcInv, srcSlot) && TrySetItemAt(liveSrcInv, srcSlot, srcItem);
+                        if (!placed)
+                        {
+                            if (!fromPlayerToChest)
+                                RestorePartialWithdrawSrcItem(liveGrabAfter ?? grab, liveSrcInv, srcSlot, srcItem);
+                            else
+                                RescueHeldItemToPlayer(srcItem);
+                        }
                     }
                     else
                     {
                         // Chest.clearNulls() shifted srcSlot+1 left into srcSlot! Re-insert srcItem without touching slotNow!
-                        bool reinserted = false;
-                        try
+                        if (!fromPlayerToChest)
                         {
-                            if (!fromPlayerToChest && srcInv.actualInventory != null && srcSlot >= 0 && srcSlot <= srcInv.actualInventory.Count)
-                            {
-                                srcInv.actualInventory.Insert(srcSlot, srcItem);
-                                reinserted = true;
-                            }
+                            RestorePartialWithdrawSrcItem(liveGrabAfter ?? grab, liveSrcInv, srcSlot, srcItem);
                         }
-                        catch { }
-                        if (!reinserted)
+                        else
                         {
-                            int rem = AddItemToInventoryMenu(srcInv, srcItem, out _);
+                            int rem = AddItemToInventoryMenu(liveSrcInv, srcItem, out _);
                             if (rem > 0)
                             {
                                 srcItem.Stack = rem;
@@ -2150,7 +2490,7 @@ namespace SDVMobileControls
                 else
                 {
                     if (ReferenceEquals(slotNow, partial) || ReferenceEquals(slotNow, srcItem))
-                        SetItemAt(srcInv, srcSlot, null);
+                        TrySetItemAt(liveSrcInv, srcSlot, null);
                 }
             }
             return true;
@@ -2181,11 +2521,9 @@ namespace SDVMobileControls
             {
                 Point c = srcInv.inventory[srcSlot].bounds.Center;
                 try { grab.receiveLeftClick(c.X, c.Y, true); } catch { }
-                if (grab.heldItem != null && Game1.player != null)
-                {
-                    RescueHeldItemToPlayer(grab.heldItem);
-                    grab.heldItem = null;
-                }
+                Item liveHeld = ExtractLiveGrabHeldItem(grab, out _, out _);
+                if (liveHeld != null && Game1.player != null)
+                    RescueHeldItemToPlayer(liveHeld);
                 return;
             }
 
@@ -2198,8 +2536,18 @@ namespace SDVMobileControls
                 bool tookAll = (count >= curStack);
                 Item toSend = tookAll ? srcItem : srcItem.getOne();
                 toSend.Stack = count;
-                if (tookAll) SetItemAt(srcInv, srcSlot, null);
-                else srcItem.Stack = curStack - count;
+                if (tookAll)
+                {
+                    if (!TrySetItemAt(srcInv, srcSlot, null))
+                    {
+                        try { Game1.playSound("cancel"); } catch { }
+                        return;
+                    }
+                }
+                else
+                {
+                    srcItem.Stack = curStack - count;
+                }
 
                 try { toSend.onDetachedFromParent(); } catch { }
 
@@ -2218,8 +2566,14 @@ namespace SDVMobileControls
                     if (tookAll)
                     {
                         srcItem.Stack = curStack;
-                        if (GetItemAt(srcInv, srcSlot) == null && IsSlotUnlocked(srcInv, srcSlot)) SetItemAt(srcInv, srcSlot, srcItem);
-                        else RescueHeldItemToPlayer(srcItem);
+                        if (GetItemAt(srcInv, srcSlot) == null && IsSlotUnlocked(srcInv, srcSlot) && TrySetItemAt(srcInv, srcSlot, srcItem))
+                        {
+                            // restored to source slot
+                        }
+                        else
+                        {
+                            RescueHeldItemToPlayer(srcItem);
+                        }
                     }
                     else
                     {
@@ -2229,16 +2583,15 @@ namespace SDVMobileControls
                     return;
                 }
 
-                // Return any unconsumed remainder left on grab.heldItem (e.g. Special Order DropBox needed 5/10 items)
-                if (grab.heldItem != null)
+                // Return any unconsumed remainder left on live grab.heldItem (e.g. Special Order DropBox needed 5/10 items)
+                Item returnedItem = ExtractLiveGrabHeldItem(grab, out _, out _);
+                if (returnedItem != null)
                 {
-                    Item returnedItem = grab.heldItem;
-                    grab.heldItem = null;
                     try { returnedItem.onDetachedFromParent(); } catch { }
                     Item slotNow = GetItemAt(srcInv, srcSlot);
-                    if (slotNow == null && IsSlotUnlocked(srcInv, srcSlot))
+                    if (slotNow == null && IsSlotUnlocked(srcInv, srcSlot) && TrySetItemAt(srcInv, srcSlot, returnedItem))
                     {
-                        SetItemAt(srcInv, srcSlot, returnedItem);
+                        // restored to source slot
                     }
                     else if (slotNow != null && slotNow.canStackWith(returnedItem))
                     {
@@ -2283,7 +2636,11 @@ namespace SDVMobileControls
             if (toMove >= curStack)
             {
                 // Detach from srcInv BEFORE inserting into dstInv so Netcode never logs "Changing net field parent" + StackTrace on 0% JIT!
-                SetItemAt(srcInv, srcSlot, null);
+                if (!TrySetItemAt(srcInv, srcSlot, null))
+                {
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
                 try { srcItem.onDetachedFromParent(); } catch { }
                 moving = srcItem;
                 detachedFullStack = true;
@@ -2294,7 +2651,10 @@ namespace SDVMobileControls
             }
             moving.Stack = toMove;
 
-            int leftover = AddItemToInventoryMenu(dstInv, moving, out int dstSlotIdx);
+            StardewValley.Objects.Chest dstChest = (grab != null && dstInv == grab.ItemsToGrabMenu)
+                ? (grab.sourceItem as StardewValley.Objects.Chest ?? grab.context as StardewValley.Objects.Chest)
+                : null;
+            int leftover = AddItemToInventoryMenu(dstInv, moving, out int dstSlotIdx, dstChest);
             int actuallyMoved = toMove - leftover;
 
             if (actuallyMoved > 0)
@@ -2306,11 +2666,14 @@ namespace SDVMobileControls
                     {
                         Item remCopy = moving.getOne();
                         remCopy.Stack = leftover;
-                        // H22d fix: If srcSlot is a locked/stranded slot (>MaxItems), rescue remainder to player instead of silently dropping!
-                        if (IsSlotUnlocked(srcInv, srcSlot))
-                            SetItemAt(srcInv, srcSlot, remCopy);
-                        else
-                            RescueHeldItemToPlayer(remCopy);
+                        // H22d fix: If srcSlot is a locked/stranded slot (>MaxItems) or write fails, restore cleanly!
+                        if (!IsSlotUnlocked(srcInv, srcSlot) || !TrySetItemAt(srcInv, srcSlot, remCopy))
+                        {
+                            bool restored = !fromPlayerToChest && grab != null &&
+                                            TryRestoreItemToChest(grab, srcInv, srcSlot, remCopy);
+                            if (!restored)
+                                RescueHeldItemToPlayer(remCopy);
+                        }
                     }
                 }
                 else
@@ -2339,30 +2702,18 @@ namespace SDVMobileControls
                 if (detachedFullStack && moving != null)
                 {
                     moving.Stack = curStack;
-                    bool restored = false;
-                    try
-                    {
-                        if (srcInv != null && srcSlot >= 0 && srcSlot < srcInv.actualInventory.Count && IsSlotUnlocked(srcInv, srcSlot))
-                        {
-                            SetItemAt(srcInv, srcSlot, moving);
-                            restored = ReferenceEquals(GetItemAt(srcInv, srcSlot), moving);
-                        }
-                    }
-                    catch { restored = false; }
-                    if (!restored && Game1.player != null)
-                    {
-                        Item rem = Game1.player.addItemToInventory(moving);
-                        if (rem != null)
-                        {
-                            try { Game1.createItemDebris(rem, Game1.player.getStandingPosition(), Game1.player.FacingDirection); } catch { }
-                        }
-                    }
+                    bool restored = srcInv != null && srcSlot >= 0 && IsSlotUnlocked(srcInv, srcSlot) &&
+                                    TrySetItemAt(srcInv, srcSlot, moving);
+                    if (!restored && !fromPlayerToChest && grab != null)
+                        restored = TryRestoreItemToChest(grab, srcInv, srcSlot, moving);
+                    if (!restored)
+                        RescueHeldItemToPlayer(moving);
                 }
                 try { Game1.playSound("cancel"); } catch { }
             }
         }
 
-        private static int AddItemToInventoryMenu(InventoryMenu inv, Item item, out int placedSlot)
+        private static int AddItemToInventoryMenu(InventoryMenu inv, Item item, out int placedSlot, StardewValley.Objects.Chest fallbackChest = null)
         {
             placedSlot = -1;
             if (inv == null || item == null) return item?.Stack ?? 0;
@@ -2397,6 +2748,9 @@ namespace SDVMobileControls
                 return rem != null ? rem.Stack : 0;
             }
 
+            if (inv.actualInventory == null)
+                return item.Stack;
+
             int cap = Math.Min(inv.capacity, inv.inventory != null ? inv.inventory.Count : inv.capacity);
             int curCount = inv.actualInventory.Count;
             int scanMax = Math.Min(cap, curCount);
@@ -2404,7 +2758,7 @@ namespace SDVMobileControls
             // 1. Stack onto existing matching stacks first (identical to Stardew Mobile & FillOutStacks!)
             for (int i = 0; i < scanMax; i++)
             {
-                Item ex = inv.actualInventory[i];
+                Item ex = GetItemAt(inv, i);
                 if (ex != null && ex.canStackWith(item))
                 {
                     int before = item.Stack;
@@ -2417,25 +2771,62 @@ namespace SDVMobileControls
                 }
             }
 
-            // 2. Fill first existing null hole inside actualInventory
+            // 2. Fill first existing null hole inside actualInventory (MUST verify via TrySetItemAt!)
+            bool sawUnwritableNullSlot = false;
             for (int i = 0; i < scanMax; i++)
             {
-                if (inv.actualInventory[i] == null)
+                if (GetItemAt(inv, i) == null)
                 {
                     try { item.onDetachedFromParent(); } catch { }
-                    inv.actualInventory[i] = item;
-                    placedSlot = i;
-                    return 0;
+                    if (TrySetItemAt(inv, i, item))
+                    {
+                        placedSlot = i;
+                        return 0;
+                    }
+                    // Silent no-op (e.g., InventorySlice slot past _source.Count) -> fall through to Step 3!
+                    sawUnwritableNullSlot = true;
                 }
             }
 
-            // 3. Append cleanly if chest still has capacity (avoids padding 70 empty nulls!)
-            if (curCount < cap)
+            // 3. Append cleanly if chest still has capacity (or wrapper had unwritable null holes past _source.Count!)
+            if (curCount < cap || sawUnwritableNullSlot)
             {
-                try { item.onDetachedFromParent(); } catch { }
-                inv.actualInventory.Add(item);
-                placedSlot = curCount;
-                return 0;
+                try
+                {
+                    item.onDetachedFromParent();
+                    int countBefore = inv.actualInventory.Count;
+                    inv.actualInventory.Add(item);
+                    for (int k = inv.actualInventory.Count - 1; k >= 0; k--)
+                    {
+                        if (ReferenceEquals(inv.actualInventory[k], item))
+                        {
+                            placedSlot = k;
+                            return 0;
+                        }
+                    }
+                    if (inv.actualInventory.Count > countBefore && item.Stack <= 0)
+                    {
+                        placedSlot = inv.actualInventory.Count - 1;
+                        return 0;
+                    }
+                }
+                catch { }
+            }
+
+            // 4. Fallback to Chest.addItem if available (covers paginated/custom storage chests!)
+            if (fallbackChest != null)
+            {
+                try
+                {
+                    item.onDetachedFromParent();
+                    Item rem = fallbackChest.addItem(item);
+                    if (rem == null)
+                        return 0;
+                    if (!ReferenceEquals(rem, item))
+                        item.Stack = rem.Stack;
+                    return Math.Max(0, rem.Stack);
+                }
+                catch { }
             }
 
             return item.Stack;
@@ -2489,10 +2880,10 @@ namespace SDVMobileControls
             // If an item was previously placed in a locked row before this fix, allow lifting it OUT (never placing IN!)
             if (allowStrandedOccupied && inv.actualInventory != null)
             {
-                int total = Math.Min(inv.capacity, Math.Min(inv.inventory.Count, inv.actualInventory.Count));
+                int total = Math.Min(inv.capacity, inv.inventory.Count);
                 for (int i = unlocked; i < total; i++)
                 {
-                    if (inv.actualInventory[i] != null && inv.inventory[i] != null && inv.inventory[i].containsPoint(uiPt.X, uiPt.Y))
+                    if (GetItemAt(inv, i) != null && inv.inventory[i] != null && inv.inventory[i].containsPoint(uiPt.X, uiPt.Y))
                         return i;
                 }
             }
@@ -2506,38 +2897,84 @@ namespace SDVMobileControls
             EnsureInventoryListSize(inv, cap);
             for (int i = 0; i < cap; i++)
             {
-                if (inv.actualInventory[i] == null) return i;
+                if (GetItemAt(inv, i) == null) return i;
             }
             return -1;
         }
 
+        private static int ResolveDataSlotIndex(InventoryMenu inv, int visualSlot)
+        {
+            if (inv?.inventory != null && visualSlot >= 0 && visualSlot < inv.inventory.Count)
+            {
+                ClickableComponent cc = inv.inventory[visualSlot];
+                if (cc != null && !string.IsNullOrEmpty(cc.name) && int.TryParse(cc.name, out int parsed) && parsed >= 0)
+                    return parsed;
+            }
+            return visualSlot;
+        }
+
         private static Item GetItemAt(InventoryMenu inv, int slot)
         {
-            if (inv?.actualInventory == null || slot < 0 || slot >= inv.actualInventory.Count)
+            if (inv?.actualInventory == null || slot < 0)
                 return null;
-            return inv.actualInventory[slot];
+            int dataSlot = ResolveDataSlotIndex(inv, slot);
+            if (dataSlot < 0 || dataSlot >= inv.actualInventory.Count)
+                return null;
+            return inv.actualInventory[dataSlot];
+        }
+
+        private static bool TrySetItemAt(InventoryMenu inv, int slot, Item item)
+        {
+            if (inv?.actualInventory == null || slot < 0)
+                return false;
+            int dataSlot = ResolveDataSlotIndex(inv, slot);
+            if (dataSlot < 0)
+                return false;
+            if (item != null)
+            {
+                if (!IsSlotUnlocked(inv, slot))
+                    return false;
+                if (IsPlayerBackpack(inv) && dataSlot >= GetUnlockedCapacity(inv))
+                    return false;
+            }
+            if (dataSlot >= inv.actualInventory.Count)
+            {
+                if (item == null)
+                    return true;
+                int needed = IsPlayerBackpack(inv) ? Math.Min(dataSlot + 1, GetUnlockedCapacity(inv)) : (dataSlot + 1);
+                EnsureInventoryListSize(inv, needed);
+                if (dataSlot >= inv.actualInventory.Count)
+                    return false;
+            }
+            try
+            {
+                inv.actualInventory[dataSlot] = item;
+            }
+            catch
+            {
+                return false;
+            }
+            Item verify = GetItemAt(inv, slot);
+            return item == null ? verify == null : ReferenceEquals(verify, item);
         }
 
         private static void SetItemAt(InventoryMenu inv, int slot, Item item)
         {
-            if (inv?.actualInventory == null || slot < 0) return;
-            if (item != null && !IsSlotUnlocked(inv, slot))
-                return;
-            if (slot >= inv.actualInventory.Count)
-            {
-                if (item == null) return;
-                EnsureInventoryListSize(inv, Math.Min(slot + 1, GetUnlockedCapacity(inv)));
-                if (slot >= inv.actualInventory.Count) return;
-            }
-            inv.actualInventory[slot] = item;
+            TrySetItemAt(inv, slot, item);
         }
 
         private static void EnsureInventoryListSize(InventoryMenu inv, int needed)
         {
+            if (inv?.actualInventory == null) return;
             int maxAllowed = IsPlayerBackpack(inv) ? GetUnlockedCapacity(inv) : needed;
             int target = Math.Min(needed, maxAllowed);
             while (inv.actualInventory.Count < target)
-                inv.actualInventory.Add(null);
+            {
+                int prevCount = inv.actualInventory.Count;
+                try { inv.actualInventory.Add(null); } catch { break; }
+                if (inv.actualInventory.Count <= prevCount)
+                    break;
+            }
         }
 
         // =========================================================================

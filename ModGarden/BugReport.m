@@ -213,6 +213,8 @@ static NSDictionary *sdvBuildBugReportBundle(NSString *docsPath) {
             @[@"SMAPI-latest.txt",             @(768 * 1024)],
             @[@"SMAPI-previous.txt",           @(384 * 1024)],
             @[@"engine-latest.log",            @(512 * 1024)],
+            @[@"jit-status.log",               @(128 * 1024)],
+            @[@"harmony-status.log",           @(64 * 1024)],
             @[@"shader-diag.log",              @(256 * 1024)],
             @[@"ram-diag.log",                 @(256 * 1024)],
             @[@"ram-monitor.log",              @(256 * 1024)],

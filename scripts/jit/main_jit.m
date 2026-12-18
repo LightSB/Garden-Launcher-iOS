@@ -152,6 +152,8 @@ static void *JIT26PrepareRegion(void *address, size_t length) {
 #define SDV_MAX_CHUNKS  16384
 #define SDV_DIRTY_MAX   1024
 #define SDV_TXM_FREE_MAX 4096
+#define SDV_TXM_MAX_SLABS 4
+#define SDV_PAGEZERO_GUARD_LIMIT 0x100000ULL
 
 typedef void (*sdv_jit_protect_fn)(int enabled);
 typedef int  (*sdv_jit_protect_sup_fn)(void);
@@ -173,8 +175,15 @@ typedef struct {
 } SdvMirrorChunk;
 
 typedef struct {
-    size_t offset;
-    size_t len;
+    uintptr_t rx_base;
+    uintptr_t rw_base;
+    size_t    size;
+    size_t    bump;
+} sdv_txm_slab_t;
+
+typedef struct {
+    uintptr_t rx_addr;
+    size_t    len;
 } SdvTxmFreeSpan;
 
 static SdvJitChunk g_jit_chunks[SDV_MAX_CHUNKS];
@@ -213,14 +222,17 @@ static int g_sigill_installed = 0;
 static int g_jit_use_map_jit = 0;
 static int g_active_jit_mode = 0;  // 1..5
 
-// TXM Pre-Allocated Dual-Mapped Pool state (Mode 5)
+// TXM Pre-Allocated Dual-Mapped Multi-Slab Pool state (Mode 5)
 static os_unfair_lock g_txm_pool_lock = OS_UNFAIR_LOCK_INIT;
-static uintptr_t g_txm_rx_base = 0;
-static uintptr_t g_txm_rw_base = 0;
-static size_t    g_txm_pool_size = 0;
-static size_t    g_txm_bump = 0;
+static sdv_txm_slab_t g_txm_slabs[SDV_TXM_MAX_SLABS];
+static volatile int   g_txm_slab_count = 0;
+static uintptr_t      g_txm_rx_base = 0;    // Slab 0 RX base (compat/logging)
+static uintptr_t      g_txm_rw_base = 0;    // Slab 0 RW base (compat/logging)
+static size_t         g_txm_pool_size = 0;  // Total bytes across all slabs
 static SdvTxmFreeSpan g_txm_free[SDV_TXM_FREE_MAX];
-static int       g_txm_free_count = 0;
+static int            g_txm_free_count = 0;
+static _Atomic uint32_t g_txm_exhausted_logs = 0;
+static _Atomic uint32_t g_low_ptr_guard_logged = 0;
 
 static struct sigaction g_prev_sigbus;
 static struct sigaction g_prev_sigsegv;
@@ -416,12 +428,23 @@ static int sdv_unregister_mirror_chunk(uintptr_t rx, uintptr_t *out_rw, size_t *
     return 0;
 }
 
+static inline void *sdv_txm_rx_to_rw_inline(uintptr_t addr) {
+    // Strictly async-signal-safe: pure C loop over <=4 static slabs, ZERO TLS, ZERO locks, ZERO ObjC
+    int n = g_txm_slab_count;
+    if (n > SDV_TXM_MAX_SLABS) n = SDV_TXM_MAX_SLABS;
+    for (int s = 0; s < n; s++) {
+        uintptr_t base = g_txm_slabs[s].rx_base;
+        size_t sz = g_txm_slabs[s].size;
+        if (sz != 0 && addr >= base && (addr - base) < sz) {
+            return (void *)(g_txm_slabs[s].rw_base + (addr - base));
+        }
+    }
+    return NULL;
+}
+
 static inline void *sdv_mirror_rx_to_rw_notls(uintptr_t addr) {
     if (g_mirror_mode == 2) {
-        if (addr >= g_txm_rx_base && addr < (g_txm_rx_base + g_txm_pool_size)) {
-            return (void *)(g_txm_rw_base + (addr - g_txm_rx_base));
-        }
-        return NULL;
+        return sdv_txm_rx_to_rw_inline(addr);
     }
     int hi = atomic_load_explicit(&g_mirror_chunk_hi, memory_order_acquire);
     if (hi > SDV_MAX_CHUNKS) hi = SDV_MAX_CHUNKS;
@@ -442,10 +465,7 @@ static inline void *sdv_mirror_rx_to_rw_notls(uintptr_t addr) {
 
 static inline void *sdv_mirror_rx_to_rw(uintptr_t addr) {
     if (g_mirror_mode == 2) {
-        if (addr >= g_txm_rx_base && addr < (g_txm_rx_base + g_txm_pool_size)) {
-            return (void *)(g_txm_rw_base + (addr - g_txm_rx_base));
-        }
-        return NULL;
+        return sdv_txm_rx_to_rw_inline(addr);
     }
     uint64_t gen = atomic_load_explicit(&g_mirror_chunk_gen, memory_order_acquire);
     if (tls_mir_gen == gen && addr >= tls_mir_s && addr < tls_mir_e) {
@@ -551,11 +571,17 @@ static inline int sdv_mirror_set_range(uintptr_t rx_dst, int c, size_t n) {
 }
 
 static void *sdv_txm_pool_alloc(size_t len) {
-    if (g_txm_rx_base == 0 || g_txm_pool_size == 0 || len == 0) return MAP_FAILED;
+    int slab_count = g_txm_slab_count;
+    if (slab_count <= 0 || g_txm_pool_size == 0 || len == 0 || len > SIZE_MAX - SDV_PAGE_SIZE) {
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    if (slab_count > SDV_TXM_MAX_SLABS) slab_count = SDV_TXM_MAX_SLABS;
     size_t aligned = (len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
     os_unfair_lock_lock(&g_txm_pool_lock);
-    size_t off = (size_t)-1;
-    // 1. Best-fit scan of recycled free spans
+    uintptr_t rx_addr = 0;
+    uintptr_t rw_addr = 0;
+    // 1. Best-fit scan of recycled free spans across all slabs
     int best_i = -1;
     size_t best_len = (size_t)-1;
     for (int i = 0; i < g_txm_free_count; i++) {
@@ -566,43 +592,88 @@ static void *sdv_txm_pool_alloc(size_t len) {
         }
     }
     if (best_i >= 0) {
-        off = g_txm_free[best_i].offset;
+        rx_addr = g_txm_free[best_i].rx_addr;
         if (g_txm_free[best_i].len == aligned) {
             g_txm_free[best_i] = g_txm_free[--g_txm_free_count];
         } else {
-            g_txm_free[best_i].offset += aligned;
+            g_txm_free[best_i].rx_addr += aligned;
             g_txm_free[best_i].len -= aligned;
         }
-    } else if (g_txm_bump + aligned <= g_txm_pool_size) {
-        off = g_txm_bump;
-        g_txm_bump += aligned;
+        rw_addr = (uintptr_t)sdv_txm_rx_to_rw_inline(rx_addr);
+    } else {
+        // 2. Bump-allocate from the first slab with sufficient headroom
+        for (int s = 0; s < slab_count; s++) {
+            size_t bump = g_txm_slabs[s].bump;
+            size_t sz = g_txm_slabs[s].size;
+            if (bump <= sz && aligned <= (sz - bump)) {
+                rx_addr = g_txm_slabs[s].rx_base + bump;
+                rw_addr = g_txm_slabs[s].rw_base + bump;
+                g_txm_slabs[s].bump = bump + aligned;
+                break;
+            }
+        }
     }
     os_unfair_lock_unlock(&g_txm_pool_lock);
-    if (off == (size_t)-1) {
+    if (rx_addr == 0 || rw_addr == 0) {
+        uint32_t cnt = atomic_fetch_add_explicit(&g_txm_exhausted_logs, 1, memory_order_relaxed) + 1;
+        if (cnt <= 5 || (cnt & 63u) == 0) {
+            char buf[192];
+            snprintf(buf, sizeof(buf),
+                     "[GardenJIT] TXM Mode 5 pool EXHAUSTED (req=%zu total=%zu MB slabs=%d)",
+                     aligned, g_txm_pool_size / (1024 * 1024), slab_count);
+            sdv_jit_log(buf);
+        }
         errno = ENOMEM;
         return MAP_FAILED;
     }
     // Zero through RW mirror (also wipes 0x69 TXM debugserver preparation marker bytes!)
-    memset((void *)(g_txm_rw_base + off), 0, aligned);
-    sys_icache_invalidate((void *)(g_txm_rx_base + off), aligned);
-    return (void *)(g_txm_rx_base + off);
+    memset((void *)rw_addr, 0, aligned);
+    sys_icache_invalidate((void *)rx_addr, aligned);
+    return (void *)rx_addr;
 }
 
 static int sdv_txm_pool_free(void *addr, size_t len) {
     uintptr_t a = (uintptr_t)addr;
-    if (g_txm_rx_base == 0 || a < g_txm_rx_base || a >= (g_txm_rx_base + g_txm_pool_size)) return 0;
-    size_t off = (size_t)(a - g_txm_rx_base);
-    size_t aligned = (len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
-    if (aligned == 0) return 1;
-    if (off + aligned > g_txm_pool_size) aligned = g_txm_pool_size - off;
+    int slab_count = g_txm_slab_count;
+    if (slab_count <= 0) return 0;
+    if (slab_count > SDV_TXM_MAX_SLABS) slab_count = SDV_TXM_MAX_SLABS;
+    int slab_idx = -1;
+    for (int s = 0; s < slab_count; s++) {
+        uintptr_t base = g_txm_slabs[s].rx_base;
+        size_t sz = g_txm_slabs[s].size;
+        if (sz != 0 && a >= base && (a - base) < sz) {
+            slab_idx = s;
+            break;
+        }
+    }
+    if (slab_idx < 0) return 0;
+
+    sdv_txm_slab_t *slab = &g_txm_slabs[slab_idx];
+    uintptr_t slab_start = slab->rx_base;
+    uintptr_t slab_end = slab->rx_base + slab->size;
+    size_t max_rem = (size_t)(slab_end - a);
+    size_t aligned;
+    if (len == 0) return 1;
+    if (len > SIZE_MAX - SDV_PAGE_SIZE) {
+        aligned = max_rem;
+    } else {
+        aligned = (len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
+        if (aligned == 0) return 1;
+        if (aligned > max_rem) aligned = max_rem;
+    }
+
     os_unfair_lock_lock(&g_txm_pool_lock);
-    // 1. Full 2-sided / 3-way bridge coalescing across all existing free spans
+    // 1. Full 2-sided / 3-way bridge coalescing strictly within the owning slab
+    //    (NEVER coalesce across distinct slabs even if RX ranges happen to be VA-adjacent!)
     int left_i = -1, right_i = -1;
     for (int i = 0; i < g_txm_free_count; i++) {
-        if (g_txm_free[i].offset + g_txm_free[i].len == off) left_i = i;
-        else if (off + aligned == g_txm_free[i].offset) right_i = i;
+        uintptr_t f_addr = g_txm_free[i].rx_addr;
+        if (f_addr < slab_start || f_addr >= slab_end) continue;
+        if (f_addr + g_txm_free[i].len == a) left_i = i;
+        else if (a + aligned == f_addr) right_i = i;
     }
     int merged_idx = -1;
+    uintptr_t bump_addr = slab_start + slab->bump;
     if (left_i >= 0 && right_i >= 0) {
         g_txm_free[left_i].len += aligned + g_txm_free[right_i].len;
         int last = --g_txm_free_count;
@@ -615,14 +686,14 @@ static int sdv_txm_pool_free(void *addr, size_t len) {
         g_txm_free[left_i].len += aligned;
         merged_idx = left_i;
     } else if (right_i >= 0) {
-        g_txm_free[right_i].offset = off;
+        g_txm_free[right_i].rx_addr = a;
         g_txm_free[right_i].len += aligned;
         merged_idx = right_i;
-    } else if (off + aligned == g_txm_bump) {
-        g_txm_bump = off;
+    } else if (a + aligned == bump_addr) {
+        slab->bump = (size_t)(a - slab_start);
     } else if (g_txm_free_count < SDV_TXM_FREE_MAX) {
         merged_idx = g_txm_free_count++;
-        g_txm_free[merged_idx].offset = off;
+        g_txm_free[merged_idx].rx_addr = a;
         g_txm_free[merged_idx].len = aligned;
     } else {
         // Table full fallback: replace smallest span if newly freed span is larger
@@ -631,22 +702,25 @@ static int sdv_txm_pool_free(void *addr, size_t len) {
             if (g_txm_free[i].len < g_txm_free[min_i].len) min_i = i;
         }
         if (aligned > g_txm_free[min_i].len) {
-            g_txm_free[min_i].offset = off;
+            g_txm_free[min_i].rx_addr = a;
             g_txm_free[min_i].len = aligned;
             merged_idx = min_i;
         }
     }
-    // 2. Cascade shrink g_txm_bump across any free spans now touching the bump tail
-    if (merged_idx >= 0 && g_txm_free[merged_idx].offset + g_txm_free[merged_idx].len == g_txm_bump) {
-        g_txm_bump = g_txm_free[merged_idx].offset;
+    // 2. Cascade shrink this slab's bump across any free spans now touching its bump tail
+    if (merged_idx >= 0 && g_txm_free[merged_idx].rx_addr + g_txm_free[merged_idx].len == (slab_start + slab->bump)) {
+        slab->bump = (size_t)(g_txm_free[merged_idx].rx_addr - slab_start);
         g_txm_free[merged_idx] = g_txm_free[--g_txm_free_count];
     }
     int shrunk = 1;
     while (shrunk) {
         shrunk = 0;
+        uintptr_t cur_bump_addr = slab_start + slab->bump;
         for (int i = 0; i < g_txm_free_count; i++) {
-            if (g_txm_free[i].offset + g_txm_free[i].len == g_txm_bump) {
-                g_txm_bump = g_txm_free[i].offset;
+            uintptr_t f_addr = g_txm_free[i].rx_addr;
+            if (f_addr < slab_start || f_addr >= slab_end) continue;
+            if (f_addr + g_txm_free[i].len == cur_bump_addr) {
+                slab->bump = (size_t)(f_addr - slab_start);
                 g_txm_free[i] = g_txm_free[--g_txm_free_count];
                 shrunk = 1;
                 break;
@@ -678,9 +752,24 @@ static void sdv_mark_dirty_range(uintptr_t start, size_t len) {
     for (; pg < end; pg += SDV_PAGE_SIZE) sdv_mark_dirty_rw_page(pg);
 }
 
+static inline void sdv_log_low_ptr_guard_once(const char *fn, const void *dst, const void *src, size_t n) {
+    if (atomic_exchange_explicit(&g_low_ptr_guard_logged, 1, memory_order_relaxed) == 0) {
+        char buf[256];
+        snprintf(buf, sizeof(buf),
+                 "[GardenJIT] GUARD: blocked %s low-page __PAGEZERO ptr dst=%p src=%p len=%zu (likely JIT pool OOM / NULL+offset)",
+                 fn, dst, src, n);
+        sdv_jit_log(buf);
+    }
+}
+
 // Fast-path bulk write wrappers for Mono JIT codegen objects in Dual-Mapped Mirror Modes (Modes 4 & 5)
 void *jmcpy0(void *dst, const void *src, size_t n) {
-    if (__builtin_expect(g_mirror_mode != 0, 0) && dst && src && n > 0) {
+    if (__builtin_expect(n == 0, 0)) return dst;
+    if (__builtin_expect((uintptr_t)dst < SDV_PAGEZERO_GUARD_LIMIT || (uintptr_t)src < SDV_PAGEZERO_GUARD_LIMIT, 0)) {
+        sdv_log_low_ptr_guard_once("jmcpy0", dst, src, n);
+        return dst;
+    }
+    if (__builtin_expect(g_mirror_mode != 0, 0)) {
         if (__builtin_expect(sdv_mirror_copy_range((uintptr_t)dst, src, n, 0), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return dst;
@@ -690,7 +779,12 @@ void *jmcpy0(void *dst, const void *src, size_t n) {
 }
 
 void *jmmov00(void *dst, const void *src, size_t n) {
-    if (__builtin_expect(g_mirror_mode != 0, 0) && dst && src && n > 0) {
+    if (__builtin_expect(n == 0, 0)) return dst;
+    if (__builtin_expect((uintptr_t)dst < SDV_PAGEZERO_GUARD_LIMIT || (uintptr_t)src < SDV_PAGEZERO_GUARD_LIMIT, 0)) {
+        sdv_log_low_ptr_guard_once("jmmov00", dst, src, n);
+        return dst;
+    }
+    if (__builtin_expect(g_mirror_mode != 0, 0)) {
         if (__builtin_expect(sdv_mirror_copy_range((uintptr_t)dst, src, n, 1), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return dst;
@@ -700,7 +794,12 @@ void *jmmov00(void *dst, const void *src, size_t n) {
 }
 
 void *jmset0(void *dst, int c, size_t n) {
-    if (__builtin_expect(g_mirror_mode != 0, 0) && dst && n > 0) {
+    if (__builtin_expect(n == 0, 0)) return dst;
+    if (__builtin_expect((uintptr_t)dst < SDV_PAGEZERO_GUARD_LIMIT, 0)) {
+        sdv_log_low_ptr_guard_once("jmset0", dst, NULL, n);
+        return dst;
+    }
+    if (__builtin_expect(g_mirror_mode != 0, 0)) {
         if (__builtin_expect(sdv_mirror_set_range((uintptr_t)dst, c, n), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return dst;
@@ -725,7 +824,12 @@ void *jmset_chk000(void *dst, int c, size_t n, size_t dstlen) {
 }
 
 void jbzer0(void *dst, size_t n) {
-    if (__builtin_expect(g_mirror_mode != 0, 0) && dst && n > 0) {
+    if (__builtin_expect(n == 0, 0)) return;
+    if (__builtin_expect((uintptr_t)dst < SDV_PAGEZERO_GUARD_LIMIT, 0)) {
+        sdv_log_low_ptr_guard_once("jbzer0", dst, NULL, n);
+        return;
+    }
+    if (__builtin_expect(g_mirror_mode != 0, 0)) {
         if (__builtin_expect(sdv_mirror_set_range((uintptr_t)dst, 0, n), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return;
@@ -736,7 +840,12 @@ void jbzer0(void *dst, size_t n) {
 
 extern void memset_pattern16(void *b, const void *pattern16, size_t len);
 void jmset_pattern160(void *dst, const void *pattern16, size_t n) {
-    if (__builtin_expect(g_mirror_mode != 0, 0) && dst && pattern16 && n > 0) {
+    if (__builtin_expect(n == 0, 0)) return;
+    if (__builtin_expect((uintptr_t)dst < SDV_PAGEZERO_GUARD_LIMIT || (uintptr_t)pattern16 < SDV_PAGEZERO_GUARD_LIMIT, 0)) {
+        sdv_log_low_ptr_guard_once("jmset_pattern160", dst, pattern16, n);
+        return;
+    }
+    if (__builtin_expect(g_mirror_mode != 0, 0)) {
         void *rw0 = sdv_mirror_rx_to_rw((uintptr_t)dst);
         void *rw1 = (rw0 && n > 1) ? sdv_mirror_rx_to_rw((uintptr_t)dst + n - 1) : rw0;
         if (__builtin_expect(rw0 != NULL && rw1 != NULL && (uintptr_t)rw1 == (uintptr_t)rw0 + n - 1, 0)) {
@@ -1737,102 +1846,223 @@ static int sdv_safe_jit26_detach(void) {
     return ok;
 }
 
-static int sdv_try_txm_mode5(void) {
-    uint64_t physRam = NSProcessInfo.processInfo.physicalMemory;
-    size_t candidates[3];
-    if (physRam >= 5500ULL * 1024 * 1024) {
-        candidates[0] = 64ULL * 1024 * 1024;
-        candidates[1] = 48ULL * 1024 * 1024;
-        candidates[2] = 32ULL * 1024 * 1024;
-    } else {
-        candidates[0] = 48ULL * 1024 * 1024;
-        candidates[1] = 32ULL * 1024 * 1024;
-        candidates[2] = 24ULL * 1024 * 1024;
-    }
+static int sdv_txm_prepare_one_slab(size_t sz, uintptr_t *out_rx, uintptr_t *out_rw, int *out_trapped) {
+    if (out_rx) *out_rx = 0;
+    if (out_rw) *out_rw = 0;
+    if (out_trapped) *out_trapped = 0;
     char buf[256];
+    snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: requesting %zu MB RX slab via JIT26PrepareRegion (brk #0xf00d)...", sz / (1024 * 1024));
+    sdv_jit_log(buf);
     int trapped = 0;
-    for (int i = 0; i < 3; i++) {
-        size_t sz = candidates[i];
-        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: requesting %zu MB RX pool via JIT26PrepareRegion (brk #0xf00d)...", sz / (1024 * 1024));
+    void *rx = sdv_safe_jit26_prepare_region(NULL, sz, &trapped);
+    if (trapped) {
+        if (out_trapped) *out_trapped = trapped;
+        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: brk #0xf00d trapped sig=%d (universal.js not active)", trapped);
         sdv_jit_log(buf);
-        trapped = 0;
-        void *rx = sdv_safe_jit26_prepare_region(NULL, sz, &trapped);
-        if (trapped) {
-            snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: brk #0xf00d trapped sig=%d (universal.js not active); aborting Mode 5", trapped);
-            sdv_jit_log(buf);
-            return 0;
-        }
-        if (!rx || rx == MAP_FAILED || (uintptr_t)rx == 0xE0000069ULL || (uintptr_t)rx < 0x100000ULL) {
-            // Fallback: allocate local RX mapping and ask universal.js to prepare it directly
-            void *local_rx = mmap(NULL, sz, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
-            if (local_rx != MAP_FAILED) {
-                trapped = 0;
-                void *prep = sdv_safe_jit26_prepare_region(local_rx, sz, &trapped);
-                if (trapped) {
-                    munmap(local_rx, sz);
-                    snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: fallback brk #0xf00d trapped sig=%d; aborting Mode 5", trapped);
-                    sdv_jit_log(buf);
-                    return 0;
-                }
-                if (prep == local_rx) {
-                    rx = local_rx;
-                } else {
-                    munmap(local_rx, sz);
-                    rx = NULL;
-                }
+        return 0;
+    }
+    if (!rx || rx == MAP_FAILED || (uintptr_t)rx == 0xE0000069ULL || (uintptr_t)rx < 0x100000ULL) {
+        // Fallback: allocate local RX mapping and ask universal.js to prepare it directly
+        void *local_rx = mmap(NULL, sz, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (local_rx != MAP_FAILED) {
+            trapped = 0;
+            void *prep = sdv_safe_jit26_prepare_region(local_rx, sz, &trapped);
+            if (trapped) {
+                munmap(local_rx, sz);
+                if (out_trapped) *out_trapped = trapped;
+                snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: fallback brk #0xf00d trapped sig=%d", trapped);
+                sdv_jit_log(buf);
+                return 0;
+            }
+            if (prep == local_rx) {
+                rx = local_rx;
             } else {
+                munmap(local_rx, sz);
                 rx = NULL;
             }
+        } else {
+            rx = NULL;
         }
-        if (!rx || rx == MAP_FAILED || (uintptr_t)rx < 0x100000ULL) {
-            snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: JIT26PrepareRegion(%zu MB) unavailable", sz / (1024 * 1024));
-            sdv_jit_log(buf);
-            continue;
-        }
-        vm_address_t rw = 0;
-        vm_prot_t cur_p = 0, max_p = 0;
-        kern_return_t kr = vm_remap(mach_task_self(), &rw, (vm_size_t)sz, 0, VM_FLAGS_ANYWHERE,
-                                    mach_task_self(), (vm_address_t)rx, FALSE,
-                                    &cur_p, &max_p, VM_INHERIT_NONE);
-        if (kr != KERN_SUCCESS) {
-            rw = 0;
-            kr = vm_remap(mach_task_self(), &rw, (vm_size_t)sz, 0, VM_FLAGS_ANYWHERE,
-                          mach_task_self(), (vm_address_t)rx, FALSE,
-                          &cur_p, &max_p, VM_INHERIT_SHARE);
-        }
-        if (kr != KERN_SUCCESS) {
-            snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: vm_remap failed kr=%d", (int)kr);
-            sdv_jit_log(buf);
-            munmap(rx, sz);
-            continue;
-        }
-        kern_return_t kp = vm_protect(mach_task_self(), rw, (vm_size_t)sz, FALSE, VM_PROT_READ | VM_PROT_WRITE);
-        if (kp != KERN_SUCCESS) {
-            snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: vm_protect(RW) failed kp=%d", (int)kp);
-            sdv_jit_log(buf);
-            vm_deallocate(mach_task_self(), rw, (vm_size_t)sz);
-            munmap(rx, sz);
-            continue;
-        }
-        // Detach StikDebug cleanly BEFORE executing & booting Mono!
-        sdv_safe_jit26_detach();
-        int ok = sdv_try_exec_mirrored_ret(rx, (void *)rw);
-        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: rx=%p rw=0x%lx size=%zu MB exec_test=%d sig=%d",
-                 rx, (unsigned long)rw, sz / (1024 * 1024), ok, (int)g_probe_sig);
+    }
+    if (!rx || rx == MAP_FAILED || (uintptr_t)rx < 0x100000ULL) {
+        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: JIT26PrepareRegion(%zu MB) unavailable", sz / (1024 * 1024));
         sdv_jit_log(buf);
-        if (ok) {
-            g_txm_rx_base = (uintptr_t)rx;
-            g_txm_rw_base = (uintptr_t)rw;
-            g_txm_pool_size = sz;
-            g_txm_bump = 0;
-            g_txm_free_count = 0;
-            return 5;
-        }
+        return 0;
+    }
+    vm_address_t rw = 0;
+    vm_prot_t cur_p = 0, max_p = 0;
+    kern_return_t kr = vm_remap(mach_task_self(), &rw, (vm_size_t)sz, 0, VM_FLAGS_ANYWHERE,
+                                mach_task_self(), (vm_address_t)rx, FALSE,
+                                &cur_p, &max_p, VM_INHERIT_NONE);
+    if (kr != KERN_SUCCESS) {
+        rw = 0;
+        kr = vm_remap(mach_task_self(), &rw, (vm_size_t)sz, 0, VM_FLAGS_ANYWHERE,
+                      mach_task_self(), (vm_address_t)rx, FALSE,
+                      &cur_p, &max_p, VM_INHERIT_SHARE);
+    }
+    if (kr != KERN_SUCCESS) {
+        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: vm_remap(%zu MB) failed kr=%d", sz / (1024 * 1024), (int)kr);
+        sdv_jit_log(buf);
+        munmap(rx, sz);
+        return 0;
+    }
+    kern_return_t kp = vm_protect(mach_task_self(), rw, (vm_size_t)sz, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+    if (kp != KERN_SUCCESS) {
+        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: vm_protect(RW, %zu MB) failed kp=%d", sz / (1024 * 1024), (int)kp);
+        sdv_jit_log(buf);
         vm_deallocate(mach_task_self(), rw, (vm_size_t)sz);
         munmap(rx, sz);
         return 0;
     }
-    if (!trapped && sdv_is_p_traced()) sdv_safe_jit26_detach();
+    if (out_rx) *out_rx = (uintptr_t)rx;
+    if (out_rw) *out_rw = (uintptr_t)rw;
+    return 1;
+}
+
+static int sdv_try_txm_mode5(void) {
+    // TXM virtual pools are demand-paged: physical RAM is only committed when JIT pages are touched.
+    // Reserve 128 MB on >=5.5 GB devices and 96 MB on <5.5 GB devices (across up to SDV_TXM_MAX_SLABS slabs).
+    uint64_t physRam = NSProcessInfo.processInfo.physicalMemory;
+    size_t candidates[5];
+    size_t target_sz;
+    if (physRam >= 5500ULL * 1024 * 1024) {
+        target_sz     = 128ULL * 1024 * 1024;
+        candidates[0] = 128ULL * 1024 * 1024;
+        candidates[1] =  96ULL * 1024 * 1024;
+        candidates[2] =  64ULL * 1024 * 1024;
+        candidates[3] =  48ULL * 1024 * 1024;
+        candidates[4] =  32ULL * 1024 * 1024;
+    } else {
+        target_sz     =  96ULL * 1024 * 1024;
+        candidates[0] =  96ULL * 1024 * 1024;
+        candidates[1] =  64ULL * 1024 * 1024;
+        candidates[2] =  48ULL * 1024 * 1024;
+        candidates[3] =  32ULL * 1024 * 1024;
+        candidates[4] =  24ULL * 1024 * 1024;
+    }
+
+    char buf[256];
+    sdv_txm_slab_t pending[SDV_TXM_MAX_SLABS];
+    memset(pending, 0, sizeof(pending));
+    int pending_count = 0;
+    size_t total_sz = 0;
+    size_t first_slab_sz = 0;
+    int trapped = 0;
+
+    // 1. Acquire initial slab
+    for (int i = 0; i < 5; i++) {
+        uintptr_t rx = 0, rw = 0;
+        if (sdv_txm_prepare_one_slab(candidates[i], &rx, &rw, &trapped)) {
+            pending[0].rx_base = rx;
+            pending[0].rw_base = rw;
+            pending[0].size    = candidates[i];
+            pending[0].bump    = 0;
+            pending_count = 1;
+            total_sz = candidates[i];
+            first_slab_sz = candidates[i];
+            break;
+        }
+        if (trapped) {
+            sdv_jit_log("[GardenJIT] TXM Mode 5: aborting Mode 5 after brk #0xf00d trap");
+            return 0;
+        }
+    }
+
+    if (pending_count == 0) {
+        if (!trapped && sdv_is_p_traced()) sdv_safe_jit26_detach();
+        return 0;
+    }
+
+    // 2. If TXM/StikDebug capped the first slab below target_sz, acquire additional slabs BEFORE detach!
+    static const size_t extra_ladder[] = {
+        64ULL * 1024 * 1024,
+        48ULL * 1024 * 1024,
+        32ULL * 1024 * 1024,
+        24ULL * 1024 * 1024,
+        16ULL * 1024 * 1024
+    };
+    size_t max_slab_sz = first_slab_sz;
+    while (total_sz < target_sz && pending_count < SDV_TXM_MAX_SLABS) {
+        size_t rem = target_sz - total_sz;
+        size_t cap = (max_slab_sz < rem) ? max_slab_sz : rem;
+        if (cap < 16ULL * 1024 * 1024) break;
+        int acquired = 0;
+        size_t last_tried = 0;
+        for (int k = -1; k < (int)(sizeof(extra_ladder) / sizeof(extra_ladder[0])); k++) {
+            size_t try_sz = (k < 0) ? cap : extra_ladder[k];
+            if (try_sz > cap || try_sz < 16ULL * 1024 * 1024 || try_sz == last_tried) continue;
+            last_tried = try_sz;
+            uintptr_t rx = 0, rw = 0;
+            int sub_trapped = 0;
+            if (sdv_txm_prepare_one_slab(try_sz, &rx, &rw, &sub_trapped)) {
+                pending[pending_count].rx_base = rx;
+                pending[pending_count].rw_base = rw;
+                pending[pending_count].size    = try_sz;
+                pending[pending_count].bump    = 0;
+                pending_count++;
+                total_sz += try_sz;
+                if (try_sz < max_slab_sz) max_slab_sz = try_sz;
+                acquired = 1;
+                break;
+            }
+            if (sub_trapped) {
+                trapped = sub_trapped;
+                break;
+            }
+        }
+        if (!acquired || trapped) break;
+    }
+
+    // 3. Detach StikDebug cleanly ONCE BEFORE executing & booting Mono!
+    sdv_safe_jit26_detach();
+
+    // 4. Verify exec-through-RX/write-through-RW on every acquired slab
+    int valid_count = 0;
+    size_t valid_total = 0;
+    for (int s = 0; s < pending_count; s++) {
+        int ok = sdv_try_exec_mirrored_ret((void *)pending[s].rx_base, (void *)pending[s].rw_base);
+        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5: slab[%d] rx=0x%lx rw=0x%lx size=%zu MB exec_test=%d sig=%d",
+                 s, (unsigned long)pending[s].rx_base, (unsigned long)pending[s].rw_base,
+                 pending[s].size / (1024 * 1024), ok, (int)g_probe_sig);
+        sdv_jit_log(buf);
+        if (ok) {
+            g_txm_slabs[valid_count++] = pending[s];
+            valid_total += pending[s].size;
+        } else {
+            vm_deallocate(mach_task_self(), (vm_address_t)pending[s].rw_base, (vm_size_t)pending[s].size);
+            munmap((void *)pending[s].rx_base, pending[s].size);
+            if (s == 0) {
+                // Slab 0 failed exec verification -> release remaining pending slabs and abort Mode 5 cleanly
+                for (int r = s + 1; r < pending_count; r++) {
+                    vm_deallocate(mach_task_self(), (vm_address_t)pending[r].rw_base, (vm_size_t)pending[r].size);
+                    munmap((void *)pending[r].rx_base, pending[r].size);
+                }
+                valid_count = 0;
+                valid_total = 0;
+                break;
+            }
+        }
+    }
+
+    if (valid_count > 0) {
+        g_txm_rx_base = g_txm_slabs[0].rx_base;
+        g_txm_rw_base = g_txm_slabs[0].rw_base;
+        g_txm_pool_size = valid_total;
+        g_txm_free_count = 0;
+        atomic_thread_fence(memory_order_release);
+        g_txm_slab_count = valid_count;
+        snprintf(buf, sizeof(buf), "[GardenJIT] TXM Mode 5 READY: %d slab(s), total=%zu MB (physRam=%llu MB, target=%zu MB)",
+                 valid_count, valid_total / (1024 * 1024),
+                 (unsigned long long)(physRam / (1024 * 1024)), target_sz / (1024 * 1024));
+        sdv_jit_log(buf);
+        return 5;
+    }
+
+    g_txm_rx_base = 0;
+    g_txm_rw_base = 0;
+    g_txm_pool_size = 0;
+    g_txm_slab_count = 0;
+    g_txm_free_count = 0;
     return 0;
 }
 
@@ -2266,7 +2496,7 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.12 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.13 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
 // Uses hardware-atomic 4-byte ARM64 `B #imm26` whenever |repl - orig| < 128 MB
@@ -2435,7 +2665,7 @@ static void sdv_jit_capture_compile_error(void *method, const char *role) {
     mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
     if (fname) free(fname);
     char logBuf[640];
-    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.12] ERROR: %s", g_jit_harmony_last_err);
+    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.13] ERROR: %s", g_jit_harmony_last_err);
     sdv_jit_harmony_log(logBuf);
 }
 
@@ -2831,8 +3061,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.12 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.12 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.13 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.13 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {
