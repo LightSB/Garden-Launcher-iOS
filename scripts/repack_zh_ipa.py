@@ -44,11 +44,20 @@ def main() -> None:
         import subprocess
 
         def sign(path: Path) -> None:
-            subprocess.run(
+            # Upstream framework bundles may lack Info.plist, making codesign
+            # reject the directory ("invalid or unsupported format for
+            # signature"). Users re-sign the whole IPA anyway, so a failed
+            # ad-hoc sign here is a warning, not a build failure.
+            result = subprocess.run(
                 ["codesign", "--force", "--sign", "-", "--timestamp=none", str(path)],
-                check=True,
+                capture_output=True,
+                text=True,
             )
+            if result.returncode != 0:
+                print(f"codesign skipped for {path.name}: {result.stderr.strip()}")
 
+        # Sign the replaced binary itself first.
+        sign(target)
         for p in sorted(app.rglob("*"), key=lambda p: -len(p.parts)):
             if p.is_dir() and p.suffix in (".framework", ".appex", ".app"):
                 sign(p)
