@@ -1,6 +1,8 @@
 // ============================================================================
-// GARDEN LAUNCHER GLOBAL LOCALIZATION ENGINE (English Default + Vietnamese)
-// Zero-overhead runtime bilingual switching with live UI reload (0 restart!)
+// GARDEN LAUNCHER GLOBAL LOCALIZATION ENGINE (English Default + Vietnamese + Simplified Chinese)
+// Zero-overhead runtime language switching with live UI reload (0 restart!)
+// Chinese strings live in LocalizationZh.m, keyed by the English source string;
+// any string without a Chinese entry falls back to English.
 // ============================================================================
 #import <Foundation/Foundation.h>
 
@@ -9,12 +11,21 @@ static NSString *const kSDVLangChosenDefaultsKey   = @"sdv_launcher_lang_chosen_
 static NSString *const kSDVLanguageDidChangeNotif  = @"SDVLauncherLanguageDidChangeNotification";
 
 static volatile int32_t gSdvLangLoaded = 0;
-static volatile int32_t gSdvLangIsVi   = 0; // 0 = English (default), 1 = Vietnamese
+static volatile int32_t gSdvLangIsVi   = 0; // 1 = Vietnamese
+static volatile int32_t gSdvLangIsZh   = 0; // 1 = Simplified Chinese (zh-Hans); both 0 = English (default)
 
 static NSString *sdvLangConfigFilePath(void) {
     NSString *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.path;
     if (!docs.length) return nil;
     return [[docs stringByAppendingPathComponent:@".garden"] stringByAppendingPathComponent:@"sdv_lang.cfg"];
+}
+
+static NSString *sdvNormalizeLangCode(NSString *code) {
+    NSString *c = [code.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([c isEqualToString:@"vi"]) return @"vi";
+    if ([c isEqualToString:@"zh"] || [c hasPrefix:@"zh-"] || [c hasPrefix:@"zh_"]) return @"zh";
+    if ([c isEqualToString:@"en"]) return @"en";
+    return nil;
 }
 
 static void sdvEnsureLangLoaded(void) {
@@ -24,22 +35,23 @@ static void sdvEnsureLangLoaded(void) {
         NSString *cfgPath = sdvLangConfigFilePath();
         if (cfgPath.length) {
             NSString *raw = [NSString stringWithContentsOfFile:cfgPath encoding:NSUTF8StringEncoding error:nil];
-            saved = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
-            if ([saved isEqualToString:@"en"] || [saved isEqualToString:@"vi"]) {
+            saved = sdvNormalizeLangCode(raw);
+            if (saved.length) {
                 [NSUserDefaults.standardUserDefaults setObject:saved forKey:kSDVLangDefaultsKey];
                 [NSUserDefaults.standardUserDefaults setBool:YES forKey:kSDVLangChosenDefaultsKey];
             }
         }
     }
-    int32_t isVi = ([saved.lowercaseString isEqualToString:@"vi"]) ? 1 : 0;
-    __atomic_store_n(&gSdvLangIsVi, isVi, __ATOMIC_RELEASE);
+    NSString *norm = sdvNormalizeLangCode(saved);
+    __atomic_store_n(&gSdvLangIsVi, [norm isEqualToString:@"vi"] ? 1 : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gSdvLangIsZh, [norm isEqualToString:@"zh"] ? 1 : 0, __ATOMIC_RELEASE);
     __atomic_store_n(&gSdvLangLoaded, 1, __ATOMIC_RELEASE);
-    if ([saved.lowercaseString isEqualToString:@"en"] || [saved.lowercaseString isEqualToString:@"vi"]) {
+    if (norm.length) {
         NSString *cfgPath = sdvLangConfigFilePath();
         if (cfgPath.length && ![NSFileManager.defaultManager fileExistsAtPath:cfgPath]) {
             NSString *dirPath = cfgPath.stringByDeletingLastPathComponent;
             [NSFileManager.defaultManager createDirectoryAtPath:dirPath withIntermediateDirectories:YES attributes:nil error:nil];
-            [saved.lowercaseString writeToFile:cfgPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [norm writeToFile:cfgPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }
     }
 }
@@ -49,11 +61,20 @@ static inline BOOL sdvIsVietnamese(void) {
     return __atomic_load_n(&gSdvLangIsVi, __ATOMIC_ACQUIRE) != 0;
 }
 
+static inline BOOL sdvIsChinese(void) {
+    sdvEnsureLangLoaded();
+    return __atomic_load_n(&gSdvLangIsZh, __ATOMIC_ACQUIRE) != 0;
+}
+
 static inline NSString *sdvCurrentLangCode(void) {
+    if (sdvIsChinese()) return @"zh";
     return sdvIsVietnamese() ? @"vi" : @"en";
 }
 
+#import "LocalizationZh.m"
+
 static inline NSString *SDVL(NSString *en, NSString *vi) {
+    if (sdvIsChinese()) return sdvZhTranslation(en) ?: (en ?: vi ?: @"");
     return sdvIsVietnamese() ? (vi ?: en ?: @"") : (en ?: vi ?: @"");
 }
 
@@ -71,9 +92,9 @@ static BOOL sdvNeedsFirstLaunchLanguagePicker(void) {
 }
 
 static void sdvSetLauncherLanguage(NSString *langCode, BOOL markChosen) {
-    NSString *norm = [langCode.lowercaseString isEqualToString:@"vi"] ? @"vi" : @"en";
-    int32_t newVi = [norm isEqualToString:@"vi"] ? 1 : 0;
-    __atomic_store_n(&gSdvLangIsVi, newVi, __ATOMIC_RELEASE);
+    NSString *norm = sdvNormalizeLangCode(langCode) ?: @"en";
+    __atomic_store_n(&gSdvLangIsVi, [norm isEqualToString:@"vi"] ? 1 : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gSdvLangIsZh, [norm isEqualToString:@"zh"] ? 1 : 0, __ATOMIC_RELEASE);
     __atomic_store_n(&gSdvLangLoaded, 1, __ATOMIC_RELEASE);
 
     [NSUserDefaults.standardUserDefaults setObject:norm forKey:kSDVLangDefaultsKey];

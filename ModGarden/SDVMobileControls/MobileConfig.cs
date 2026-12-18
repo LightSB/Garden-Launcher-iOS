@@ -9,6 +9,7 @@ namespace SDVMobileControls
     internal static class GardenLang
     {
         private static bool _isVi;
+        private static bool _isZh;
         private static long _lastCheckTickMs = -10000;
         private static string _cfgPath;
 
@@ -44,17 +45,41 @@ namespace SDVMobileControls
                 {
                     string raw = File.ReadAllText(_cfgPath).Trim().ToLowerInvariant();
                     _isVi = raw.StartsWith("vi");
+                    _isZh = raw.StartsWith("zh");
                 }
                 else
                 {
                     _isVi = false; // Global default: English
+                    _isZh = false;
                 }
                 _lastCheckTickMs = Environment.TickCount64;
             }
             catch { }
         }
 
-        public static string L(string en, string vi) => IsVi ? vi : en;
+        public static bool IsZh
+        {
+            get
+            {
+                long now = Environment.TickCount64;
+                if (now - _lastCheckTickMs >= 1200)
+                {
+                    _lastCheckTickMs = now;
+                    Refresh();
+                }
+                return _isZh;
+            }
+        }
+
+        public static string L(string en, string vi)
+        {
+            if (IsZh)
+            {
+                string zh;
+                return GardenLangZh.Table.TryGetValue(en, out zh) ? zh : en;
+            }
+            return IsVi ? vi : en;
+        }
 
         /// <summary>
         /// Safe integer clamp that never throws ArgumentException if max &lt; min on narrow/transitional viewports.

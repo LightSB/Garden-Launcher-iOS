@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Repack the upstream Standard (iOS 16-27) Garden Launcher IPA with a
+locally compiled SDVModGarden framework binary (adds Simplified Chinese).
+
+Why repack instead of a full build: the full packaging pipeline needs the
+base SDViosport runtime IPA and patched runtime DLLs, which are not in this
+repository. The upstream Standard release IPA already contains all of those,
+so CI only recompiles the open-source native launcher (ModGarden/Embedded.m)
+and swaps the framework binary, leaving every other file untouched.
+
+Usage: repack_zh_ipa.py <upstream.ipa> <compiled SDVModGarden dylib> <output.ipa>
+Signing is done by the caller (codesign ad-hoc in CI; users re-sign with
+their own certificate / SideStore / AltStore as with the upstream IPA).
+"""
+import os
+import shutil
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import package_embedded as pe  # reuse prepare_binary (sig capacity etc.)
+
+APP = "Payload/SDViOS.app/"
+FW_BIN = APP + "Frameworks/SDVModGarden.framework/SDVModGarden"
+
+
+def main() -> None:
+    upstream, dylib, output = (Path(a) for a in sys.argv[1:4])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with zipfile.ZipFile(upstream) as z:
+            if FW_BIN not in z.NameToInfo:
+                raise SystemExit(f"{FW_BIN} not found in {upstream}")
+            modes = {i.filename: (i.external_attr >> 16) for i in z.infolist()}
+            z.extractall(root)
+        target = root / FW_BIN
+        target.write_bytes(dylib.read_bytes())
+        pe.prepare_binary(target, sig_capacity=48 * 1024)
+
+        app = root / APP
+        # Ad-hoc sign inside-out so the IPA is installable by re-signing tools.
+        import subprocess
+
+        def sign(path: Path) -> None:
+            subprocess.run(
+                ["codesign", "--force", "--sign", "-", "--timestamp=none", str(path)],
+                check=True,
+            )
+
+        for p in sorted(app.rglob("*"), key=lambda p: -len(p.parts)):
+            if p.is_dir() and p.suffix in (".framework", ".appex", ".app"):
+                sign(p)
+            elif p.is_file() and p.suffix == ".dylib":
+                sign(p)
+        sign(app)
+
+        pending = output.with_suffix(".building.ipa")
+        with zipfile.ZipFile(pending, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as out:
+            for p in sorted(root.rglob("*")):
+                if not p.is_file():
+                    continue
+                name = p.relative_to(root).as_posix()
+                entry = zipfile.ZipInfo.from_file(p, name)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.create_system = 3
+                mode = modes.get(name) or 0o100644
+                if name == FW_BIN:
+                    mode = 0o100755
+                entry.external_attr = mode << 16
+                out.writestr(entry, p.read_bytes(), compresslevel=9)
+        with zipfile.ZipFile(pending) as check:
+            assert check.testzip() is None
+            assert FW_BIN in check.NameToInfo
+        os.replace(pending, output)
+        print(f"Wrote {output} ({output.stat().st_size / 1048576:.1f} MiB)")
+
+
+if __name__ == "__main__":
+    main()

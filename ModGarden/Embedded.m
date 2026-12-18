@@ -5174,9 +5174,11 @@ __attribute__((constructor)) static void startGardenControls(void) {
                         unlink(mp.fileSystemRepresentation);
                     }
                 }
-                const char *initStage = sdvIsVietnamese()
-                    ? "2|Đang khởi tạo lõi .NET 8 & hệ thống tệp…"
-                    : "2|Initializing .NET 8 core & file system…";
+                const char *initStage = sdvIsChinese()
+                    ? "2|正在初始化 .NET 8 核心与文件系统…"
+                    : (sdvIsVietnamese()
+                        ? "2|Đang khởi tạo lõi .NET 8 & hệ thống tệp…"
+                        : "2|Initializing .NET 8 core & file system…");
                 int sfd = open(gSdvBootStagePath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
                 if (sfd >= 0) {
                     (void)write(sfd, initStage, strlen(initStage));

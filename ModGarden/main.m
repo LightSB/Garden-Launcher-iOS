@@ -996,7 +996,8 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 }
 
 -(void)toggleLanguagePillTapped {
-    NSString *next = sdvIsVietnamese() ? @"en" : @"vi";
+    NSString *cur = sdvCurrentLangCode();
+    NSString *next = [cur isEqualToString:@"en"] ? @"vi" : ([cur isEqualToString:@"vi"] ? @"zh" : @"en");
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     sdvSetLauncherLanguage(next, YES);
 }
@@ -1375,7 +1376,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     _resumeIconBtn.accessibilityLabel = SDVL(@"Return to Game", @"Về game");
 #endif
     if (_langPillBtn) {
-        [_langPillBtn setTitle:(sdvIsVietnamese() ? @"VI" : @"EN") forState:UIControlStateNormal];
+        [_langPillBtn setTitle:(sdvIsChinese() ? @"中文" : (sdvIsVietnamese() ? @"VI" : @"EN")) forState:UIControlStateNormal];
     }
 
     BOOL ready = _root.path.length && [gameDataStatus(_root.path)[@"ready"] boolValue];
@@ -2410,7 +2411,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
 }
 
 -(void)languageSegChanged:(UISegmentedControl *)seg {
-    NSString *code = (seg.selectedSegmentIndex == 1) ? @"vi" : @"en";
+    NSString *code = (seg.selectedSegmentIndex == 2) ? @"zh" : ((seg.selectedSegmentIndex == 1) ? @"vi" : @"en");
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     sdvSetLauncherLanguage(code, YES);
 }
@@ -2892,8 +2893,8 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
         [langRow addArrangedSubview:mkAnimatedIconBadge(@"globe", kTintBlue, 28, SDVIconAnimPulse)];
         [langRow addArrangedSubview:mkLabel(SDVL(@"Language", @"Ngôn ngữ"), 13.5, UIFontWeightRegular, kInkPrimary)];
         [langRow addArrangedSubview:[UIView new]];
-        UISegmentedControl *langSeg = [[UISegmentedControl alloc] initWithItems:@[@"English", @"Tiếng Việt"]];
-        langSeg.selectedSegmentIndex = sdvIsVietnamese() ? 1 : 0;
+        UISegmentedControl *langSeg = [[UISegmentedControl alloc] initWithItems:@[@"English", @"Tiếng Việt", @"简体中文"]];
+        langSeg.selectedSegmentIndex = sdvIsChinese() ? 2 : (sdvIsVietnamese() ? 1 : 0);
         [langSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [langSeg addTarget:self action:@selector(languageSegChanged:) forControlEvents:UIControlEventValueChanged];
         [langRow addArrangedSubview:langSeg];
@@ -4331,8 +4332,8 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [langRow addArrangedSubview:mkAnimatedIconBadge(@"globe", kTintBlue, 28, SDVIconAnimNone)];
     [langRow addArrangedSubview:mkLabel(SDVL(@"Launcher Language", @"Ngôn ngữ Launcher"), 13.5, UIFontWeightMedium, kInkPrimary)];
     [langRow addArrangedSubview:[UIView new]];
-    UISegmentedControl *langSeg = [[UISegmentedControl alloc] initWithItems:@[@"English", @"Tiếng Việt"]];
-    langSeg.selectedSegmentIndex = sdvIsVietnamese() ? 1 : 0;
+    UISegmentedControl *langSeg = [[UISegmentedControl alloc] initWithItems:@[@"English", @"Tiếng Việt", @"简体中文"]];
+    langSeg.selectedSegmentIndex = sdvIsChinese() ? 2 : (sdvIsVietnamese() ? 1 : 0);
     [langSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [langSeg addTarget:self action:@selector(languageSegChanged:) forControlEvents:UIControlEventValueChanged];
     [langRow addArrangedSubview:langSeg];

@@ -495,7 +495,7 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
 }
 
 // ============================================================================
-// FIRST-LAUNCH LANGUAGE PICKER SHEET (English Default · Tiếng Việt Optional)
+// FIRST-LAUNCH LANGUAGE PICKER SHEET (English Default · Tiếng Việt · 简体中文)
 // ============================================================================
 @interface SDVLanguageWelcomeViewController : UIViewController
 @property(nonatomic, copy) void (^onComplete)(NSString *selectedLang);
@@ -505,8 +505,10 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
     NSString *_selectedLang;
     UIButton *_enCard;
     UIButton *_viCard;
+    UIButton *_zhCard;
     UIImageView *_enCheck;
     UIImageView *_viCheck;
+    UIImageView *_zhCheck;
     SDVAppleButton *_continueBtn;
     UILabel *_subLbl;
     UIView *_modalCard;
@@ -560,22 +562,24 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
 
     UIStackView *hdrTxt = mkVStack(2);
     UILabel *titleLbl = mkLabel(@"Garden Launcher", 20, UIFontWeightBold, kInkPrimary);
-    _subLbl = mkLabel(@"Choose your language · Chọn ngôn ngữ", 13, UIFontWeightRegular, kInkSecondary);
+    _subLbl = mkLabel(@"Choose your language · Chọn ngôn ngữ · 选择语言", 13, UIFontWeightRegular, kInkSecondary);
     [hdrTxt addArrangedSubview:titleLbl];
     [hdrTxt addArrangedSubview:_subLbl];
     [hdr addArrangedSubview:iv];
     [hdr addArrangedSubview:hdrTxt];
     [st addArrangedSubview:hdr];
 
-    // Two side-by-side selectable language cards
+    // Three side-by-side selectable language cards
     UIStackView *cardsRow = mkHStack(10);
     cardsRow.distribution = UIStackViewDistributionFillEqually;
     cardsRow.alignment = UIStackViewAlignmentFill;
 
     _enCard = [self buildLangOptionCard:@"EN" title:@"English" subtitle:@"Default · Global" tint:kTintBlue tag:0 checkOut:&_enCheck];
     _viCard = [self buildLangOptionCard:@"VI" title:@"Tiếng Việt" subtitle:@"Vietnamese" tint:kTintRed tag:1 checkOut:&_viCheck];
+    _zhCard = [self buildLangOptionCard:@"中文" title:@"简体中文" subtitle:@"Simplified Chinese" tint:kTintGreen tag:2 checkOut:&_zhCheck];
     [cardsRow addArrangedSubview:_enCard];
     [cardsRow addArrangedSubview:_viCard];
+    [cardsRow addArrangedSubview:_zhCard];
     [st addArrangedSubview:cardsRow];
 
     _continueBtn = mkIOSButton(@"Continue", @"arrow.right.circle.fill", kTintBlue, UIColor.whiteColor, 15, UIEdgeInsetsMake(12, 16, 12, 16));
@@ -622,7 +626,7 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
 }
 
 -(void)langOptionTapped:(UIButton *)btn {
-    _selectedLang = (btn.tag == 1) ? @"vi" : @"en";
+    _selectedLang = (btn.tag == 2) ? @"zh" : ((btn.tag == 1) ? @"vi" : @"en");
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [UIView animateWithDuration:0.18 animations:^{
         [self refreshSelectionVisuals];
@@ -631,15 +635,21 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
 
 -(void)refreshSelectionVisuals {
     BOOL isVi = [_selectedLang isEqualToString:@"vi"];
-    _enCard.layer.borderColor = (!isVi ? kTintBlue : UIColor.clearColor).CGColor;
-    _enCard.backgroundColor = !isVi ? [kTintBlue colorWithAlphaComponent:0.11] : kBgCardSubtle;
-    _enCheck.alpha = !isVi ? 1.0 : 0.14;
+    BOOL isZh = [_selectedLang isEqualToString:@"zh"];
+    BOOL isEn = !isVi && !isZh;
+    _enCard.layer.borderColor = (isEn ? kTintBlue : UIColor.clearColor).CGColor;
+    _enCard.backgroundColor = isEn ? [kTintBlue colorWithAlphaComponent:0.11] : kBgCardSubtle;
+    _enCheck.alpha = isEn ? 1.0 : 0.14;
 
     _viCard.layer.borderColor = (isVi ? kTintRed : UIColor.clearColor).CGColor;
     _viCard.backgroundColor = isVi ? [kTintRed colorWithAlphaComponent:0.11] : kBgCardSubtle;
     _viCheck.alpha = isVi ? 1.0 : 0.14;
 
-    [_continueBtn setTitle:(isVi ? @"Tiếp tục" : @"Continue") forState:UIControlStateNormal];
+    _zhCard.layer.borderColor = (isZh ? kTintGreen : UIColor.clearColor).CGColor;
+    _zhCard.backgroundColor = isZh ? [kTintGreen colorWithAlphaComponent:0.11] : kBgCardSubtle;
+    _zhCheck.alpha = isZh ? 1.0 : 0.14;
+
+    [_continueBtn setTitle:(isZh ? @"继续" : (isVi ? @"Tiếp tục" : @"Continue")) forState:UIControlStateNormal];
 }
 
 -(void)continueTapped {
