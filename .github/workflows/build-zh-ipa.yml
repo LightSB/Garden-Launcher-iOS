@@ -79,7 +79,7 @@ jobs:
             -o build/SDVModGarden
           file build/SDVModGarden
           # Sanity: Chinese strings must be inside the binary
-          strings build/SDVModGarden | grep -m1 "简体中文" || \
+          python3 -c "import sys; d=open('build/SDVModGarden','rb').read(); ok=any(s.enc
             grep -a -m1 "简体中文" build/SDVModGarden
 
       - name: Repack IPA with Chinese launcher
