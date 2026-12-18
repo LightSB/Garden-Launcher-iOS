@@ -1,0 +1,110 @@
+name: Build Simplified Chinese IPA (iOS 16-27 Standard)
+
+# Recompiles the open-source native launcher (ModGarden/Embedded.m, which
+# includes the Simplified Chinese localization) on a macOS runner and swaps
+# the SDVModGarden framework binary into the upstream Standard release IPA.
+# A from-scratch package is not possible in CI: it needs the base SDViosport
+# runtime IPA and patched runtime DLLs that are not in this repository
+# (see README "Building / Development"). The upstream release IPA already
+# contains them, so only the launcher binary is rebuilt here.
+# The C# SDVMobileControls mod is not rebuilt either: its project references
+# proprietary game DLLs (Stardew Valley.dll etc.) that users supply locally.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Upstream release tag to use as the base IPA"
+        required: true
+        default: "v3.0.13"
+  push:
+    branches: [main]
+    paths:
+      - "ModGarden/**"
+      - "scripts/repack_zh_ipa.py"
+      - ".github/workflows/build-zh-ipa.yml"
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_TAG: ${{ inputs.upstream_tag || 'v3.0.13' }}
+  UPSTREAM_REPO: hanprm9-dot/Garden-Launcher-iOS
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download upstream Standard (iOS 16-27) IPA
+        run: |
+          set -euo pipefail
+          VER="${UPSTREAM_TAG#v}"
+          ASSET="Garden-Launcher-${VER}-iOS16-27.ipa"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+          curl -fL --retry 3 -o upstream.ipa \
+            "https://github.com/${UPSTREAM_REPO}/releases/download/${UPSTREAM_TAG}/${ASSET}"
+          ls -lh upstream.ipa
+
+      - name: Compile SDVModGarden (arm64, iOS 16+)
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "SDK: $SDK"
+          mkdir -p build
+          COMMON="-target arm64-apple-ios16.0 -isysroot $SDK -O2 -Wno-unused-parameter -Wno-nullability-completeness"
+          xcrun clang -ObjC -fobjc-arc $COMMON \
+            -iframework "$SDK/System/Library/Frameworks" \
+            -I ModGarden -I ModGarden/vendor \
+            -c ModGarden/Embedded.m -o build/Embedded.o
+          xcrun clang -x c $COMMON -Wno-unused-function -Wno-unused-variable \
+            -Wno-sign-compare -Wno-implicit-function-declaration -Wno-parentheses \
+            -c ModGarden/vendor/miniz.c -o build/miniz.o
+          xcrun clang -x c $COMMON -Wno-unused-function -Wno-unused-variable \
+            -Wno-sign-compare -Wno-implicit-function-declaration -Wno-parentheses \
+            -c ModGarden/vendor/stb_vorbis.c -o build/stb_vorbis.o
+          xcrun clang -dynamiclib $COMMON \
+            -install_name @rpath/SDVModGarden.framework/SDVModGarden \
+            -Wl,-headerpad,0x800 \
+            build/Embedded.o build/miniz.o build/stb_vorbis.o \
+            -framework Foundation -framework CoreFoundation \
+            -framework UIKit -framework QuartzCore -framework AVFoundation \
+            -framework PhotosUI -framework GameController \
+            -framework UniformTypeIdentifiers -weak_framework CoreHaptics \
+            -lobjc -lz -lcompression \
+            -o build/SDVModGarden
+          file build/SDVModGarden
+          # Sanity: Chinese strings must be inside the binary
+          strings build/SDVModGarden | grep -m1 "简体中文" || \
+            grep -a -m1 "简体中文" build/SDVModGarden
+
+      - name: Repack IPA with Chinese launcher
+        run: |
+          set -euo pipefail
+          OUT="Garden-Launcher-${VER}-iOS16-27-zh-Hans.ipa"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          python3 scripts/repack_zh_ipa.py upstream.ipa build/SDVModGarden "$OUT"
+          ls -lh "$OUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Garden-Launcher-zh-Hans-IPA
+          path: ${{ env.OUT }}
+          if-no-files-found: error
+
+      - name: Publish to Release (zh-Hans)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="zh-Hans-${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT" --clobber
+          else
+            gh release create "$TAG" "$OUT" \
+              --title "Garden Launcher ${VER} 简体中文版 (iOS 16-27 Standard)" \
+              --notes "基于上游 ${UPSTREAM_TAG} Standard (iOS 16-27) IPA，替换为带简体中文的启动器二进制。首次启动在语言选择页选「简体中文」，或在设置里切换 Language。安装方式与上游相同：用自己的证书签名 / SideStore / AltStore。游戏文件需自备正版 PC 1.6.15 导入，本包不含任何游戏文件。"
+          fi
