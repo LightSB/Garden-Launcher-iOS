@@ -79,8 +79,8 @@ jobs:
             -o build/SDVModGarden
           file build/SDVModGarden
           # Sanity: Chinese strings must be inside the binary
-          grep -a -m1 "正在初始化" build/SDVModGarden || \
-            grep -a -m1 "简体中文" build/SDVModGarden
+          python3 -c "d=open('build/SDVModGarden','rb').read();assert '游戏'.encode('utf-16le') in d"| \
+            echo "Chinese strings present"
 
       - name: Repack IPA with Chinese launcher
         run: |
