@@ -39,6 +39,39 @@ def main() -> None:
         target.write_bytes(dylib.read_bytes())
         pe.prepare_binary(target, sig_capacity=48 * 1024)
 
+        # Localize the two bundled C# mods by rewriting ldstr operands in
+        # their DLLs (scripts/ilpatch, Mono.Cecil). Recompiling them in CI
+        # is impossible (proprietary game DLL references), but IL string
+        # replacement needs no references. SDVMobileControls picks en/vi via
+        # GardenLang.L(en, vi): with language=zh it returns the en slot,
+        # which we replace with Chinese; Vietnamese stays intact.
+        import subprocess as sp
+
+        ilpatch = Path(__file__).resolve().parent / "ilpatch"
+        mod_dlls = [
+            (APP + "Frameworks/SDVModGarden.framework/BundledMods/"
+             "SDVMobileControls/SDVMobileControls.dll", "mobile_zh.json"),
+            (APP + "Mods/SDViOSTouchControls/SDViOSTouchControls.dll",
+             "touch_zh.json"),
+            (APP + "Mods/SDViOSTouchControls/SDViOSTouchControlsMod.dll",
+             "touch_zh.json"),
+        ]
+        if shutil.which("dotnet") and ilpatch.is_dir():
+            for rel, dict_name in mod_dlls:
+                dll_path = root / rel
+                if not dll_path.is_file():
+                    print(f"ilpatch skipped, missing {rel}")
+                    continue
+                patched = dll_path.with_suffix(".patched.dll")
+                sp.run(
+                    ["dotnet", "run", "--project", str(ilpatch), "--",
+                     str(dll_path), str(ilpatch / dict_name), str(patched)],
+                    check=True,
+                )
+                os.replace(patched, dll_path)
+        else:
+            print("ilpatch skipped: dotnet not available")
+
         app = root / APP
         # Ad-hoc sign inside-out so the IPA is installable by re-signing tools.
         import subprocess
