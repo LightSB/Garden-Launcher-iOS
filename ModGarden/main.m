@@ -4338,6 +4338,19 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [langSeg addTarget:self action:@selector(languageSegChanged:) forControlEvents:UIControlEventValueChanged];
     [langRow addArrangedSubview:langSeg];
 
+    UIStackView *updRow = mkHStack(8);
+    [updRow addArrangedSubview:mkAnimatedIconBadge(@"bell.badge", kTintGreen, 28, SDVIconAnimNone)];
+    UIStackView *updTxt = mkVStack(1.5);
+    [updTxt addArrangedSubview:mkLabel(SDVL(@"New Version Prompt", @"Thông báo phiên bản mới"), 13.5, UIFontWeightMedium, kInkPrimary)];
+    [updTxt addArrangedSubview:mkLabel(SDVL(@"Check for a new Chinese-edition release at launch (off by default)", @"Kiểm tra bản tiếng Trung mới khi khởi động (mặc định tắt)"), 11.5, UIFontWeightRegular, kInkSecondary)];
+    [updRow addArrangedSubview:updTxt];
+    [updRow addArrangedSubview:[UIView new]];
+    UISwitch *updSw = [UISwitch new];
+    updSw.on = sdvUpdatePromptEnabled();
+    [updSw setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [updSw addTarget:self action:@selector(updatePromptSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    [updRow addArrangedSubview:updSw];
+
     UIStackView *qsRow = mkHStack(8);
     [qsRow addArrangedSubview:mkAnimatedIconBadge(@"questionmark.circle.fill", kTintTeal, 28, SDVIconAnimNone)];
     [qsRow addArrangedSubview:mkLabel(SDVL(@"Quick Start & Gestures", @"Hướng dẫn nhanh & Cử chỉ"), 13.5, UIFontWeightMedium, kInkPrimary)];
@@ -4348,7 +4361,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         @"questionmark.circle.fill", kTintTeal)];
     [qsRow addArrangedSubview:[UIView new]];
 
-    [_pane addArrangedSubview:mkGroupedRows(@[topRow, langRow, qsRow], 48)];
+    [_pane addArrangedSubview:mkGroupedRows(@[topRow, langRow, updRow, qsRow], 48)];
 
     if (activeHp) {
         NSString *hpSha = [activeHp[@"sha256"] isKindOfClass:NSString.class] ? activeHp[@"sha256"] : @"";
@@ -4562,6 +4575,12 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         sdvDismissLauncherUpdate(updId);
         [self renderAll:YES];
     }
+}
+
+-(void)updatePromptSwitchChanged:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:kSDVUpdatePromptPrefKey];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    if (sw.on) sdvCheckLauncherUpdate(NO, nil); // check once right away when turned on
 }
 
 -(void)manualCheckUpdateTapped {

@@ -3598,11 +3598,17 @@ static void sdvSetHarmonyEngineEnabledForDocs(BOOL enabled, NSString *docsPath) 
 }
 static NSString *const kSDVUpdateNotification = @"SDVLauncherUpdateDidChangeNotification";
 static NSString *const kSDVDismissedUpdatePrefKey = @"sdv_dismissed_update_id";
+// Simplified-Chinese fork: automatic new-version prompt is opt-in (default OFF).
+// Manual "Check Updates" always works regardless of this switch.
+static NSString *const kSDVUpdatePromptPrefKey = @"sdv_update_prompt_enabled_v1";
+static BOOL sdvUpdatePromptEnabled(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:kSDVUpdatePromptPrefKey];
+}
 static NSString *const kSDVDefaultDiscordURL = @"https://discord.gg/tuTKv9xQ2Z";
 static NSString *const kSDVDiscordUrlPrefKey = @"sdv_discord_invite_url";
-static NSString *const kSDVVersionApiRawURL = @"https://api.github.com/repos/hanprm9-dot/Garden-Launcher-iOS/contents/version.json?ref=main";
-static NSString *const kSDVVersionJsonURL = @"https://raw.githubusercontent.com/hanprm9-dot/Garden-Launcher-iOS/main/version.json";
-static NSString *const kSDVLatestReleaseApiURL = @"https://api.github.com/repos/hanprm9-dot/Garden-Launcher-iOS/releases/latest";
+static NSString *const kSDVVersionApiRawURL = @"https://api.github.com/repos/LightSB/Garden-Launcher-iOS/contents/version.json?ref=main";
+static NSString *const kSDVVersionJsonURL = @"https://raw.githubusercontent.com/LightSB/Garden-Launcher-iOS/main/version.json";
+static NSString *const kSDVLatestReleaseApiURL = @"https://api.github.com/repos/LightSB/Garden-Launcher-iOS/releases/latest";
 
 static BOOL sdvIsAllowedDiscordInviteURL(NSString *raw) {
     if (![raw isKindOfClass:NSString.class]) return NO;
@@ -4378,7 +4384,7 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
     NSString *hotpatchUrl = @"";
     NSString *hotpatchSha256 = @"";
     long long hotpatchSize = 0;
-    NSString *relUrl = @"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest";
+    NSString *relUrl = @"https://github.com/LightSB/Garden-Launcher-iOS/releases/latest";
 
     if (!isGithubReleaseApi) {
         ver = [json[@"version"] isKindOfClass:NSString.class] ? json[@"version"] : @"";
@@ -4466,13 +4472,13 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
     BOOL isNewer = (build > curBuild) || (build == 0 && sdvCompareSemver(ver, curVer) > 0);
     if (!isGithubReleaseApi && !hotpatchUrl.length) {
         if (!ios14Url.length) {
-            ios14Url = [NSString stringWithFormat:@"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v%@/Garden-Launcher-%@-iOS14-15.ipa", ver, ver];
+            ios14Url = [NSString stringWithFormat:@"https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-%@/Garden-Launcher-%@-iOS14-15-zh-Hans.ipa", ver, ver];
         }
         if (!ios26Url.length) {
-            ios26Url = [NSString stringWithFormat:@"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v%@/Garden-Launcher-%@-iOS16-27.ipa", ver, ver];
+            ios26Url = [NSString stringWithFormat:@"https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-%@/Garden-Launcher-%@-iOS16-27-zh-Hans.ipa", ver, ver];
         }
         if (!jitUrl.length) {
-            jitUrl = [NSString stringWithFormat:@"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v%@/Garden-Launcher-%@-JIT-iOS16-27.ipa", ver, ver];
+            jitUrl = [NSString stringWithFormat:@"https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-%@/Garden-Launcher-%@-JIT-iOS16-27-zh-Hans.ipa", ver, ver];
         }
         if (!ipaUrl.length) {
             ipaUrl = ios26Url;
@@ -4525,6 +4531,7 @@ static void sdvCheckLauncherUpdate(BOOL force, SDVUpdateCheckCompletion completi
         });
         return;
     }
+    if (!force && !sdvUpdatePromptEnabled()) return; // opt-in switch off: no network check at launch
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (!force && gSdvLastUpdateCheckAt > 0 && (now - gSdvLastUpdateCheckAt) < 1800.0) {
         if (completion) {

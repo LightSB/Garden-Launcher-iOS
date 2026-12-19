@@ -157,6 +157,8 @@ static NSString *sdvZhTranslation(NSString *en) {
             @"Center HUD": @"居中 HUD",
             @"Centered the floating RAM & FPS HUD.": @"已将悬浮 RAM 与 FPS HUD 居中。",
             @"Check Updates": @"检查更新",
+            @"New Version Prompt": @"新版本提示",
+            @"Check for a new Chinese-edition release at launch (off by default)": @"启动时检查中文版新版本（默认关闭）",
             @"Check commas or quotes.": @"请检查逗号或引号。",
             @"Checking GitHub for updates…": @"正在从 GitHub 检查更新…",
             @"Choose 60 FPS for buttery drag-and-drop & scrolling inside inventory, chests, and shops, or 30 FPS to save battery.": @"选择 60 FPS，可在物品栏、箱子和商店内获得如丝般顺滑的拖放与滚动；或选择 30 FPS 以节省电量。",
