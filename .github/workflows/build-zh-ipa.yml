@@ -3,11 +3,9 @@ name: Build Simplified Chinese IPA (all editions)
 # Recompiles the open-source native launcher (ModGarden/Embedded.m, which
 # includes the Simplified Chinese localization) on a macOS runner and swaps
 # the SDVModGarden framework binary into each upstream release IPA, mirroring
-# upstream's three editions:
+# upstream's editions:
 #   - Standard iOS 14-15  (classic UIApplicationDelegate, min iOS 14.0)
 #   - Standard iOS 16-27  (UIScene, min iOS 16.0)
-#   - ARM64 JIT iOS 16-27 (UIScene, min iOS 16.0, .jit bundle id; the JIT
-#     engine lives in the main executable, which we do not touch)
 # A from-scratch package is not possible in CI: it needs the base SDViosport
 # runtime IPA and patched runtime DLLs that are not in this repository
 # (see README "Building / Development"). The upstream release IPAs already
@@ -51,10 +49,6 @@ jobs:
             asset_suffix: iOS16-27
             min_ios: "16.0"
             label: "Standard (iOS 16-27)"
-          - edition: JIT-iOS16-27
-            asset_suffix: JIT-iOS16-27
-            min_ios: "16.0"
-            label: "ARM64 JIT (iOS 16-27)"
     steps:
       - uses: actions/checkout@v4
 
@@ -140,12 +134,12 @@ jobs:
         run: |
           set -euo pipefail
           TAG="zh-Hans-${VER}"
-          NOTES="基于上游 ${UPSTREAM_TAG} 三个版本 IPA（Standard iOS 14-15 / Standard iOS 16-27 / ARM64 JIT iOS 16-27），替换为带简体中文的启动器二进制，两个自带触控模组亦已汉化。首次启动在语言选择页选「简体中文」，或在设置里切换 Language。安装方式与上游相同：用自己的证书签名 / SideStore / AltStore；JIT 版需配合 StikDebug/LiveContainer/TrollStore。游戏文件需自备正版 PC 1.6.15 导入，本包不含任何游戏文件。"
+          NOTES="基于上游 ${UPSTREAM_TAG} 两个版本 IPA（Standard iOS 14-15 / Standard iOS 16-27），替换为带简体中文的启动器二进制，两个自带触控模组亦已汉化。首次启动在语言选择页选「简体中文」，或在设置里切换 Language。安装方式与上游相同：用自己的证书签名 / SideStore / AltStore。游戏文件需自备正版 PC 1.6.15 导入，本包不含任何游戏文件。"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$OUT" --clobber
-            gh release edit "$TAG" --title "Garden Launcher ${VER} 简体中文版 (iOS 14-15 / 16-27 / JIT)" --notes "$NOTES"
+            gh release edit "$TAG" --title "Garden Launcher ${VER} 简体中文版 (iOS 14-15 / 16-27)" --notes "$NOTES"
           else
             gh release create "$TAG" "$OUT" \
-              --title "Garden Launcher ${VER} 简体中文版 (iOS 14-15 / 16-27 / JIT)" \
+              --title "Garden Launcher ${VER} 简体中文版 (iOS 14-15 / 16-27)" \
               --notes "$NOTES"
           fi
