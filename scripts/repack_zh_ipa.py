@@ -55,10 +55,10 @@ def main() -> None:
              "touch_zh.json"),
             (APP + "Mods/SDViOSTouchControls/SDViOSTouchControlsMod.dll",
              "touch_zh.json"),
-            # SMAPI console messages (errors / skipped-mod reasons /
-            # update notices). Boot-progress anchor lines the launcher
-            # parses ("Loading mods...", "Mods loaded and ready!", ...)
-            # stay English on purpose; see smapi_zh.json.
+            # SMAPI console messages, including the boot-progress
+            # lines ("Loading mods...", "Mods loaded and ready!").
+            # The launcher's progress parser matches both the English
+            # and Chinese forms, so translating them is safe.
             (APP + "Frameworks/SDVModGarden.framework/BundledSMAPI/"
              "StardewModdingAPI.dll", "smapi_zh.json"),
         ]

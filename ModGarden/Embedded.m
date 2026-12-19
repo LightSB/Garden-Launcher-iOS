@@ -3608,20 +3608,20 @@ static BOOL sdvIsSystemOverlayWindow(UIWindow *w) {
         *outPct = 0.78; *outCap = 0.88; *outStep = 3;
         *outStage = SDVL(@"Game content loaded — syncing mods…", @"Đã nạp nội dung game — đồng bộ Mod…");
         *outDetail = SDVL(@"Activating Content Patcher & maps", @"Đang kích hoạt Content Patcher & bản đồ");
-    } else if (strstr(buf, "Mods loaded and ready!") != NULL || strstr(buf, "Launching mods...") != NULL) {
+    } else if (strstr(buf, "Mods loaded and ready!") != NULL || strstr(buf, "模组加载完成") != NULL || strstr(buf, "Launching mods...") != NULL || strstr(buf, "正在启动模组") != NULL) {
         *outPct = 0.62; *outCap = 0.78; *outStep = 3;
         *outStage = SDVL(@"Loading maps, audio & fonts…", @"Đang nạp bản đồ, âm thanh & font chữ…");
         *outDetail = SDVL(@"Stardew Valley loading XNB assets", @"Stardew Valley đang nạp tài nguyên XNB");
-    } else if (strstr(buf, "Loaded ") != NULL && strstr(buf, " content packs:") != NULL) {
+    } else if ((strstr(buf, "Loaded ") != NULL && strstr(buf, " content packs:") != NULL) || (strstr(buf, "已加载 ") != NULL && strstr(buf, " 个内容包：") != NULL)) {
         *outPct = 0.52; *outCap = 0.64; *outStep = 2;
         *outStage = SDVL(@"Loaded content packs…", @"Đã nạp các gói Content Pack…");
-    } else if (strstr(buf, "Loaded ") != NULL && strstr(buf, " mods:") != NULL) {
+    } else if ((strstr(buf, "Loaded ") != NULL && strstr(buf, " mods:") != NULL) || (strstr(buf, "已加载 ") != NULL && strstr(buf, " 个模组：") != NULL)) {
         *outPct = 0.42; *outCap = 0.54; *outStep = 2;
         *outStage = SDVL(@"Loaded C# mods — loading content packs…", @"Đã nạp các Mod C# — tiếp tục Content Pack…");
-    } else if (strstr(buf, "Loading mods...") != NULL) {
+    } else if (strstr(buf, "Loading mods...") != NULL || strstr(buf, "正在加载模组") != NULL) {
         *outPct = 0.29; *outCap = 0.44; *outStep = 2;
         *outStage = SDVL(@"SMAPI loading & verifying mods…", @"SMAPI đang nạp & kiểm tra các Mod…");
-    } else if (strstr(buf, "Loading mod metadata") != NULL || strstr(buf, "Instance_Initialize") != NULL) {
+    } else if (strstr(buf, "Loading mod metadata") != NULL || strstr(buf, "正在读取模组信息") != NULL || strstr(buf, "Instance_Initialize") != NULL) {
         *outPct = 0.22; *outCap = 0.32; *outStep = 1;
         *outStage = SDVL(@"SMAPI scanning Mods folder…", @"SMAPI đang quét thư mục Mod…");
     } else if (strstr(buf, "SMAPI ") != NULL) {
@@ -4300,26 +4300,27 @@ static void sdvBootParseSingleLine(const char *s, size_t len, BOOL *outMajor) {
         newPct = 0.19; newStep = 1;
         newStage = SDVL(@"Starting SMAPI 4.5.2 core…", @"Đang khởi động lõi SMAPI 4.5.2…");
         newDetail = @"Stardew Valley 1.6.15 · iOS Native 0% JIT";
-    } else if (strstr(buf, "Mods go here:") != NULL || strstr(buf, "Waiting for game") != NULL) {
+    } else if (strstr(buf, "Mods go here:") != NULL || strstr(buf, "模组文件夹：") != NULL || strstr(buf, "Waiting for game") != NULL || strstr(buf, "等待游戏启动") != NULL) {
         __atomic_store_n(&gBootSmapiStarted, 1, __ATOMIC_RELAXED);
         newPct = 0.22; newStep = 1;
         newStage = SDVL(@"SMAPI ready — checking environment…", @"SMAPI sẵn sàng — kiểm tra môi trường…");
         newDetail = SDVL(@"Connecting Mods folder & user configuration", @"Kết nối thư mục Mods & cấu hình người dùng");
-    } else if (strstr(buf, "Loading mod metadata") != NULL) {
+    } else if (strstr(buf, "Loading mod metadata") != NULL || strstr(buf, "正在读取模组信息") != NULL) {
         __atomic_store_n(&gBootSmapiStarted, 1, __ATOMIC_RELAXED);
         newPct = 0.25; newStep = 1;
         newStage = SDVL(@"SMAPI scanning mod metadata…", @"SMAPI đang quét danh sách & metadata Mod…");
         newDetail = SDVL(@"Reading manifest.json and resolving dependencies", @"Đọc manifest.json và kiểm tra phụ thuộc giữa các Mod");
-    } else if (strstr(buf, "Loading mods...") != NULL) {
+    } else if (strstr(buf, "Loading mods...") != NULL || strstr(buf, "正在加载模组") != NULL) {
         __atomic_store_n(&gBootSmapiStarted, 1, __ATOMIC_RELAXED);
         newPct = 0.29; newStep = 2;
         newStage = SDVL(@"Loading C# mods & Content Packs…", @"Đang nạp các Mod C# & Content Pack…");
         newDetail = SDVL(@"Loading mod assemblies into memory", @"Đang giải mã & tải các tệp DLL của Mod vào bộ nhớ");
     }
     // 3. SMAPI Mod & Content Pack Counts + Per-Mod Live Names (30%..62%)
-    else if (strstr(buf, "Loaded ") != NULL && strstr(buf, " mods:") != NULL) {
+    else if ((strstr(buf, "Loaded ") != NULL && strstr(buf, " mods:") != NULL) || (strstr(buf, "已加载 ") != NULL && strstr(buf, " 个模组：") != NULL)) {
         const char *p = strstr(buf, "Loaded ");
         int n = p ? atoi(p + 7) : 0;
+        if (!p) { const char *q = strstr(buf, "已加载 "); n = q ? atoi(q + strlen("已加载 ")) : 0; }
         if (n > 0) __atomic_store_n(&gBootModsCount, (int32_t)n, __ATOMIC_RELAXED);
         newPct = 0.42; newStep = 2;
         newStage = (n > 0)
@@ -4328,9 +4329,10 @@ static void sdvBootParseSingleLine(const char *s, size_t len, BOOL *outMajor) {
         newDetail = (n > 0)
             ? [NSString stringWithFormat:SDVL(@"%d C# mods recognized by SMAPI", @"Tổng %d Mod C# đã được SMAPI nhận diện"), n]
             : SDVL(@"Continuing with Content Packs", @"Tiếp tục đọc các gói nội dung (Content Packs)");
-    } else if (strstr(buf, "Loaded ") != NULL && strstr(buf, " content packs:") != NULL) {
+    } else if ((strstr(buf, "Loaded ") != NULL && strstr(buf, " content packs:") != NULL) || (strstr(buf, "已加载 ") != NULL && strstr(buf, " 个内容包：") != NULL)) {
         const char *p = strstr(buf, "Loaded ");
         int m = p ? atoi(p + 7) : 0;
+        if (!p) { const char *q = strstr(buf, "已加载 "); m = q ? atoi(q + strlen("已加载 ")) : 0; }
         if (m > 0) __atomic_store_n(&gBootPacksCount, (int32_t)m, __ATOMIC_RELAXED);
         int32_t mc = __atomic_load_n(&gBootModsCount, __ATOMIC_RELAXED);
         newPct = 0.52; newStep = 2;
@@ -4338,7 +4340,7 @@ static void sdvBootParseSingleLine(const char *s, size_t len, BOOL *outMajor) {
             ? [NSString stringWithFormat:SDVL(@"Loaded %d Mods & %d Content Packs…", @"Đã nạp %d Mod & %d Content Pack…"), mc, m]
             : SDVL(@"Loaded Content Packs…", @"Đã nạp xong các Content Pack…");
         newDetail = SDVL(@"Initializing and registering mod events", @"Đang khởi chạy & đăng ký sự kiện cho từng Mod");
-    } else if (strstr(buf, "Mods loaded and ready!") != NULL || strstr(buf, "Launching mods...") != NULL || strstr(buf, "Invoked SCore.InitializeBeforeFirstAssetLoaded") != NULL) {
+    } else if (strstr(buf, "Mods loaded and ready!") != NULL || strstr(buf, "模组加载完成") != NULL || strstr(buf, "Launching mods...") != NULL || strstr(buf, "正在启动模组") != NULL || strstr(buf, "Invoked SCore.InitializeBeforeFirstAssetLoaded") != NULL) {
         int32_t mc = __atomic_load_n(&gBootModsCount, __ATOMIC_RELAXED);
         int32_t pc = __atomic_load_n(&gBootPacksCount, __ATOMIC_RELAXED);
         newPct = 0.62; newStep = 3;
