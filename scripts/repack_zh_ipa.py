@@ -61,6 +61,12 @@ def main() -> None:
             # and Chinese forms, so translating them is safe.
             (APP + "Frameworks/SDVModGarden.framework/BundledSMAPI/"
              "StardewModdingAPI.dll", "smapi_zh.json"),
+            # Main app assembly: the "game files not found" setup page
+            # shown before PC game files are imported lives in
+            # SDViOS.dll (AppDelegate), not in the ModGarden launcher.
+            # It has no .aotdata (interpreted IL), so ldstr replacement
+            # is the same safe operation as for the mods above.
+            (APP + "SDViOS.dll", "setup_zh.json"),
         ]
         if shutil.which("dotnet") and ilpatch.is_dir():
             for rel, dict_name in mod_dlls:
