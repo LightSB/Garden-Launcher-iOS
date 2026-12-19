@@ -260,7 +260,7 @@ static long long sdvNextRev(void) {
 
 @interface SDVMobileCtrlConfig : NSObject
 @property(nonatomic, assign) NSInteger mode; // 0=Gamepad, 1=InvisibleJoy+2Btn, 2=VisibleJoy+2Btn, 3=TapToMove, 4=Hybrid
-@property(nonatomic, assign) BOOL autoTool; // Default OFF
+@property(nonatomic, assign) BOOL autoTool; // zh fork default ON
 @property(nonatomic, assign) BOOL autoAttack; // Default OFF
 @property(nonatomic, assign) BOOL pinchZoom;
 @property(nonatomic, assign) BOOL showTouchHint; // Default OFF (no blinking)
@@ -360,7 +360,7 @@ static long long sdvNextRev(void) {
 +(instancetype)defaults {
     SDVMobileCtrlConfig *c = [SDVMobileCtrlConfig new];
     c.mode = 2; // zh fork default: visible joystick + 2 buttons (upstream: 1 = invisible)
-    c.autoTool = NO; // Default OFF
+    c.autoTool = YES; // zh fork default ON
     c.autoAttack = YES; // zh fork default ON
     c.pinchZoom = YES;
     c.showTouchHint = NO; // Default OFF (no flashing!)
@@ -374,7 +374,7 @@ static long long sdvNextRev(void) {
     c.uiScaleOverride = 0.0f; // 0 = game default
     c.buttonScale = 1.00f;
     c.showEmoteButton = YES;
-    c.restoreToolAfterAuto = NO;
+    c.restoreToolAfterAuto = YES; // zh fork default ON
     c.showSpecButton = YES;
     c.autoCombatMode = YES; // zh fork default ON
     c.autoHideOnGamepad = YES;
@@ -549,7 +549,7 @@ static long long sdvNextRev(void) {
         }
     }
     if (!hasAutoTool2) {
-        c.autoTool = (c.mode == 3);
+        c.autoTool = YES; // zh fork: default ON when key absent
     }
     return c;
 }

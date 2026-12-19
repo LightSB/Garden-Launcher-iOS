@@ -172,7 +172,7 @@ namespace SDVMobileControls
     public sealed class MobileConfig
     {
         public MobileControlMode Mode { get; set; } = MobileControlMode.VisibleJoystick2Btn; // zh fork default: visible joystick + 2 buttons
-        public bool AutoTool { get; set; } = false; // Auto-ON in Tap-to-Move, OFF by default in Joystick modes
+        public bool AutoTool { get; set; } = true; // zh fork default ON
         public bool AutoAttack { get; set; } = true; // zh fork default ON
         public bool PinchZoom { get; set; } = true;
         public bool ShowTouchHint { get; set; } = false; // Default OFF (no flashing on invisible buttons!)
@@ -189,7 +189,7 @@ namespace SDVMobileControls
 
         // v7.11 Mobile Pro toggles (all cleanly switchable in Mod Garden!)
         public bool ShowEmoteButton { get; set; } = true;         // Smiley-face pixel Emote button in top utility bar
-        public bool RestoreToolAfterAuto { get; set; } = false;   // Optional: restore previous slot after Auto-Tool finishes
+        public bool RestoreToolAfterAuto { get; set; } = true; // zh fork default ON   // Optional: restore previous slot after Auto-Tool finishes
         public bool ShowSpecButton { get; set; } = true;          // Context SPEC (Parry/Slam) button when holding MeleeWeapon
         public bool AutoCombatMode { get; set; } = true; // zh fork default ON         // Auto-switch to Joystick in Mines/Volcano + quick CTL toggle pill
         public bool AutoHideOnGamepad { get; set; } = true;       // Auto-hide touch buttons when Bluetooth controller is active
@@ -888,7 +888,7 @@ namespace SDVMobileControls
                 if (!sawTouchHint2)
                     ShowTouchHint = false;
                 if (!sawAutoTool2)
-                    AutoTool = (Mode == MobileControlMode.TapToMove);
+                    AutoTool = true; // zh fork: default ON when key absent
                 if (!sawToolHitbox2)
                     ShowToolHitLocation = true; // zh fork: default ON when key absent
                 Revision++;

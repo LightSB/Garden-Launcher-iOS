@@ -1,5 +1,5 @@
 // ============================================================================
-// GARDEN LAUNCHER GLOBAL LOCALIZATION ENGINE (English Default + Vietnamese + Simplified Chinese)
+// GARDEN LAUNCHER GLOBAL LOCALIZATION ENGINE (Simplified Chinese Default + English + Vietnamese)
 // Zero-overhead runtime language switching with live UI reload (0 restart!)
 // Chinese strings live in LocalizationZh.m, keyed by the English source string;
 // any string without a Chinese entry falls back to English.
@@ -12,7 +12,7 @@ static NSString *const kSDVLanguageDidChangeNotif  = @"SDVLauncherLanguageDidCha
 
 static volatile int32_t gSdvLangLoaded = 0;
 static volatile int32_t gSdvLangIsVi   = 0; // 1 = Vietnamese
-static volatile int32_t gSdvLangIsZh   = 0; // 1 = Simplified Chinese (zh-Hans); both 0 = English (default)
+static volatile int32_t gSdvLangIsZh   = 0; // 1 = Simplified Chinese (zh-Hans, zh fork default); both 0 = English
 
 static NSString *sdvLangConfigFilePath(void) {
     NSString *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.path;
@@ -42,7 +42,7 @@ static void sdvEnsureLangLoaded(void) {
             }
         }
     }
-    NSString *norm = sdvNormalizeLangCode(saved);
+    NSString *norm = sdvNormalizeLangCode(saved) ?: @"zh"; // zh fork: default Simplified Chinese on first launch
     __atomic_store_n(&gSdvLangIsVi, [norm isEqualToString:@"vi"] ? 1 : 0, __ATOMIC_RELEASE);
     __atomic_store_n(&gSdvLangIsZh, [norm isEqualToString:@"zh"] ? 1 : 0, __ATOMIC_RELEASE);
     __atomic_store_n(&gSdvLangLoaded, 1, __ATOMIC_RELEASE);

@@ -46,10 +46,10 @@ class Program
             foreach (var type in module.Types)
                 replaced += PatchType(type, dict, seen);
             int defaultsPatched = PatchMobileDefaults(module, out bool hasMobileConfig);
-            if (hasMobileConfig && defaultsPatched < 5)
+            if (hasMobileConfig && defaultsPatched < 7)
             {
                 Console.Error.WriteLine(
-                    $"ilpatch: MobileConfig defaults patched {defaultsPatched}/5, aborting");
+                    $"ilpatch: MobileConfig defaults patched {defaultsPatched}/7, aborting");
                 return 1;
             }
             if (defaultsPatched > 0)
@@ -92,9 +92,10 @@ class Program
     }
 
     // zh fork first-install defaults (saved user config untouched):
-    // visible joystick + 2 buttons (Mode 1->2), AutoAttack on,
-    // AutoCombatMode on, tool hit box on, smooth/modern HUD style.
-    // Constructor initializers are rewritten for all five; outside the
+    // visible joystick + 2 buttons (Mode 1->2), AutoTool on,
+    // RestoreToolAfterAuto on, AutoAttack on, AutoCombatMode on,
+    // tool hit box on, smooth/modern HUD style.
+    // Constructor initializers are rewritten for all seven; outside the
     // constructor only the Mode invalid-value fallback and the
     // tool-hitbox migration default are rewritten, so parsing a saved
     // config value is never overridden.
@@ -105,6 +106,8 @@ class Program
         var wanted = new Dictionary<string, int[]>
         {
             { "Mode", new[] { 1, 2 } },
+            { "AutoTool", new[] { 0, 1 } },
+            { "RestoreToolAfterAuto", new[] { 0, 1 } },
             { "AutoAttack", new[] { 0, 1 } },
             { "AutoCombatMode", new[] { 0, 1 } },
             { "ShowToolHitLocation", new[] { 0, 1 } },
@@ -153,6 +156,40 @@ class Program
                     prev.Operand = null;
                     hits.Add(prop);
                     patched++;
+                }
+            }
+        }
+        // Reload() fallback: if (!sawAutoTool2) AutoTool = (Mode == TapToMove);
+        // would override the ctor default when a config file exists but
+        // lacks the autotool2 key. Rewrite that one site (set_AutoTool
+        // immediately after ceq) to constant true via pop + ldc.i4.1;
+        // the autotool2 parse site (preceded by ParseBool call) is untouched,
+        // so a saved value still wins.
+        if (hasMobileConfig)
+        {
+            foreach (var type in module.Types)
+            {
+                if (type.Name != "MobileConfig") continue;
+                foreach (var method in type.Methods)
+                {
+                    if (method.Name != "Reload" || !method.HasBody) continue;
+                    var il = method.Body.GetILProcessor();
+                    var ins = method.Body.Instructions;
+                    for (int i = 1; i < ins.Count; i++)
+                    {
+                        if ((ins[i].OpCode == OpCodes.Call
+                                || ins[i].OpCode == OpCodes.Callvirt)
+                            && ins[i].Operand is MethodReference mr
+                            && mr.Name == "set_AutoTool"
+                            && ins[i - 1].OpCode == OpCodes.Ceq)
+                        {
+                            il.InsertBefore(ins[i], il.Create(OpCodes.Pop));
+                            il.InsertBefore(ins[i], il.Create(OpCodes.Ldc_I4_1));
+                            patched++;
+                            Console.WriteLine("ilpatch: AutoTool Reload fallback -> true");
+                            break;
+                        }
+                    }
                 }
             }
         }
