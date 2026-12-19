@@ -10,7 +10,7 @@ namespace SDVMobileControls
             new Dictionary<string, string>
             {
                 { "+ New Save", "+ 新建存档" },
-                { "ACT", "动作" },
+                // ACT/USE stay English: circle buttons use ASCII pixel glyphs, Chinese renders blank
                 { "BAG", "背包" },
                 { "CHAT", "聊天" },
                 { "CTL", "控制" },
@@ -24,7 +24,7 @@ namespace SDVMobileControls
                 { "ROW", "行" },
                 { "Reset", "重置" },
                 { "SAVE", "存档" },
-                { "USE", "使用" },
+                
                 { "XFER", "转移" },
                 { "+Key", "+按键" },
                 { "2 BUTTONS", "2 个按钮" },

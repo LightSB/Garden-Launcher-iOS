@@ -156,6 +156,43 @@ class Program
                 }
             }
         }
+        // = false / = 0 initializers are optimized away by the compiler
+        // (CLR zero-init), so inject those defaults at the end of .ctor.
+        // The constructor runs before any saved config is parsed, so a
+        // user's saved values still win.
+        if (hasMobileConfig && hits.Count < wanted.Count)
+        {
+            foreach (var type in module.Types)
+            {
+                if (type.Name != "MobileConfig") continue;
+                foreach (var method in type.Methods)
+                {
+                    if (method.Name != ".ctor" || !method.HasBody) continue;
+                    var il = method.Body.GetILProcessor();
+                    var ret = method.Body.Instructions[
+                        method.Body.Instructions.Count - 1];
+                    foreach (var kv in wanted)
+                    {
+                        if (hits.Contains(kv.Key)) continue;
+                        FieldDefinition field = null;
+                        foreach (var f in type.Fields)
+                            if (f.Name == "<" + kv.Key + ">k__BackingField")
+                                field = f;
+                        if (field == null) continue;
+                        il.InsertBefore(ret,
+                            il.Create(OpCodes.Ldarg_0));
+                        il.InsertBefore(ret, il.Create(
+                            kv.Value[1] == 1 ? OpCodes.Ldc_I4_1
+                                             : OpCodes.Ldc_I4_2));
+                        il.InsertBefore(ret,
+                            il.Create(OpCodes.Stfld, field));
+                        hits.Add(kv.Key);
+                        patched++;
+                    }
+                    break;
+                }
+            }
+        }
         Console.WriteLine($"ilpatch defaults hits: {string.Join(",", hits)}");
         return hasMobileConfig && hits.Count < wanted.Count ? hits.Count : patched;
     }
