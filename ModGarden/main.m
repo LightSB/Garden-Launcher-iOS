@@ -181,7 +181,7 @@ static NSString *sdvProbeLocalNetwork(void) {
         _barContainer = [UIView new];
         [self addSubview:_barContainer];
 
-        NSArray *titles = @[@"HIDE", @"SET", @"KEY", @"MENU", @"MODS"];
+        NSArray *titles = @[SDVL(@"HIDE", @"HIDE"), SDVL(@"SET", @"SET"), SDVL(@"KEY", @"KEY"), SDVL(@"MENU", @"MENU"), SDVL(@"MODS", @"MODS")];
         NSArray *colors = @[rgba(0x1C2A32, 0.88), rgba(0x1C2A32, 0.88), rgba(0x224455, 0.88), rgba(0x664024, 0.88), rgba(0x483B66, 0.88)];
         NSMutableArray *ps = [NSMutableArray array];
         NSMutableArray *ls = [NSMutableArray array];
@@ -308,7 +308,7 @@ static NSString *sdvProbeLocalNetwork(void) {
         pinAll(clk, _clockBox, 1);
         [self addSubview:_clockBox];
 
-        NSArray<NSString *> *hudTitles = @[@"BAG", @"MAP", @"QST", @"SAVE", @"KEY", @"☺", @"HIDE", @"EDIT", @"<"];
+        NSArray<NSString *> *hudTitles = @[SDVL(@"BAG", @"BAG"), SDVL(@"MAP", @"MAP"), SDVL(@"QST", @"QST"), SDVL(@"SAVE", @"SAVE"), SDVL(@"KEY", @"KEY"), @"☺", SDVL(@"HIDE", @"HIDE"), SDVL(@"EDIT", @"EDIT"), @"<"];
         NSMutableArray *hp = [NSMutableArray array];
         NSMutableArray *hl = [NSMutableArray array];
         for (NSString *t in hudTitles) {
@@ -1099,7 +1099,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     ]];
 
     UIStackView *topBarRow = mkHStack(7);
-    _navTitleLabel = mkLabel(@"Mods", 17, UIFontWeightSemibold, kInkPrimary);
+    _navTitleLabel = mkLabel(SDVL(@"Mods", @"Mods"), 17, UIFontWeightSemibold, kInkPrimary);
     _navTitleLabel.numberOfLines = 1;
     _navTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_navTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -1330,7 +1330,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
     [sideStack addArrangedSubview:_sidebarHintLbl];
 
 #ifdef GARDEN_IN_GAME
-    _closeBtn = mkIOSButton(@"Return to Game", @"play.fill", kTintBlue, UIColor.whiteColor, 14, UIEdgeInsetsMake(8, 12, 8, 12));
+    _closeBtn = mkIOSButton(SDVL(@"Return to Game", @"Về game"), @"play.fill", kTintBlue, UIColor.whiteColor, 14, UIEdgeInsetsMake(8, 12, 8, 12));
     [_closeBtn.heightAnchor constraintEqualToConstant:38].active = YES;
     [_closeBtn addTarget:self action:@selector(closeManager) forControlEvents:UIControlEventTouchUpInside];
     [sideStack addArrangedSubview:_closeBtn];
@@ -2573,7 +2573,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
                 [edRow addArrangedSubview:mkAnimatedIconBadge(@"arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", kTintBlue, 28, SDVIconAnimNone)];
                 [edRow addArrangedSubview:mkLabel(SDVL(@"Drag & Resize Toolbar", @"Kéo & chỉnh cỡ trực tiếp"), 13.5, UIFontWeightMedium, kInkPrimary)];
                 [edRow addArrangedSubview:[UIView new]];
-                SDVAppleButton *edBtn = mkIOSButton(@"Edit Layout", @"slider.horizontal.below.rectangle", kTintBlue, UIColor.whiteColor, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
+                SDVAppleButton *edBtn = mkIOSButton(SDVL(@"Edit Layout", @"Edit Layout"), @"slider.horizontal.below.rectangle", kTintBlue, UIColor.whiteColor, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
                 [edBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
                 [edBtn addTarget:self action:@selector(editToolbarLayoutTapped) forControlEvents:UIControlEventTouchUpInside];
                 [edRow addArrangedSubview:edBtn];
@@ -2635,7 +2635,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
                 pTC.tag = 1; [pTC addTarget:self action:@selector(hudPosPresetTapped:) forControlEvents:UIControlEventTouchUpInside];
                 SDVAppleButton *pBL = mkIOSButton(SDVL(@"Bottom-Left", @"Trái dưới"), nil, kBgCardSubtle, kInkPrimary, 11.5, UIEdgeInsetsMake(7, 8, 7, 8));
                 pBL.tag = 2; [pBL addTarget:self action:@selector(hudPosPresetTapped:) forControlEvents:UIControlEventTouchUpInside];
-                SDVAppleButton *pEd = mkIOSButton(@"Edit Layout", @"slider.horizontal.below.rectangle", kTintBlue, UIColor.whiteColor, 11.5, UIEdgeInsetsMake(7, 9, 7, 9));
+                SDVAppleButton *pEd = mkIOSButton(SDVL(@"Edit Layout", @"Edit Layout"), @"slider.horizontal.below.rectangle", kTintBlue, UIColor.whiteColor, 11.5, UIEdgeInsetsMake(7, 9, 7, 9));
                 [pEd addTarget:self action:@selector(enterMobileEditLayoutTapped) forControlEvents:UIControlEventTouchUpInside];
                 SDVAppleButton *pRst = mkIOSButton(@"", @"arrow.counterclockwise", [kTintOrange colorWithAlphaComponent:0.14], kTintOrange, 12, UIEdgeInsetsMake(7, 8, 7, 8));
                 [pRst setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -2652,7 +2652,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
                 [visBox addArrangedSubview:mkLabel(SDVL(@"Visible Top Bar Buttons (tap to toggle)", @"Chọn nút hiện trên thanh trên (chạm để bật/tắt)"), 12, UIFontWeightMedium, kInkSecondary)];
                 UIStackView *chipRow = mkHStack(5);
                 chipRow.distribution = UIStackViewDistributionFillEqually;
-                NSArray<NSString *> *chipNames = @[@"BAG", @"MAP", @"QST", @"SAVE", @"KEY", @"HIDE", @"EDIT"];
+                NSArray<NSString *> *chipNames = @[SDVL(@"BAG", @"BAG"), SDVL(@"MAP", @"MAP"), SDVL(@"QST", @"QST"), SDVL(@"SAVE", @"SAVE"), SDVL(@"KEY", @"KEY"), SDVL(@"HIDE", @"HIDE"), SDVL(@"EDIT", @"EDIT")];
                 for (NSInteger bit = 0; bit < (NSInteger)chipNames.count; bit++) {
                     BOOL on = ((_mobileCfg.hudMask >> bit) & 1) != 0;
                     SDVAppleButton *cb = mkIOSButton(chipNames[bit], nil,
@@ -2730,7 +2730,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
                      @"Chạm phím bên dưới (hàng tím là các phím Mod hay dùng nhất) để thêm nút nổi lên màn hình, sau đó bấm Edit Layout để kéo vị trí & kích thước."),
                 @"keyboard.fill", kTintPurple)];
             [addRow addArrangedSubview:[UIView new]];
-            SDVAppleButton *editBtn = mkIOSButton(@"Edit Layout", @"slider.horizontal.below.rectangle", kTintBlue, UIColor.whiteColor, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
+            SDVAppleButton *editBtn = mkIOSButton(SDVL(@"Edit Layout", @"Edit Layout"), @"slider.horizontal.below.rectangle", kTintBlue, UIColor.whiteColor, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
             [editBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
             [editBtn addTarget:self action:@selector(enterMobileEditLayoutTapped) forControlEvents:UIControlEventTouchUpInside];
             [addRow addArrangedSubview:editBtn];
@@ -2793,7 +2793,7 @@ static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts,
                     UIStackView *kr = mkHStack(10);
                     [kr addArrangedSubview:mkBadgePill(ce.label ?: @"KEY", [kTintPurple colorWithAlphaComponent:0.16], kTintPurple, 12)];
                     UIStackView *kt = mkVStack(1);
-                    [kt addArrangedSubview:mkLabel([NSString stringWithFormat:@"%@ (Key %ld)", ce.label, (long)ce.keyCode], 13, UIFontWeightSemibold, kInkPrimary)];
+                    [kt addArrangedSubview:mkLabel([NSString stringWithFormat:SDVL(@"%@ (Key %ld)", @"%@ (Key %ld)"), ce.label, (long)ce.keyCode], 13, UIFontWeightSemibold, kInkPrimary)];
                     [kt addArrangedSubview:mkLabel([NSString stringWithFormat:@"%.0f%%, %.0f%% · %.0f%% × %.0f%%", ce.x * 100, ce.y * 100, ce.w * 100, ce.h * 100], 11.5, UIFontWeightRegular, kInkSecondary)];
                     [kr addArrangedSubview:kt];
                     [kr addArrangedSubview:[UIView new]];
@@ -4175,7 +4175,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
 
 -(void)consoleTogglePause {
     _consolePaused = !_consolePaused;
-    [_consoleLiveBtn setTitle:_consolePaused ? SDVL(@"Resume", @"Tiếp tục") : @"LIVE" forState:UIControlStateNormal];
+    [_consoleLiveBtn setTitle:_consolePaused ? SDVL(@"Resume", @"Tiếp tục") : SDVL(@"LIVE", @"LIVE") forState:UIControlStateNormal];
     _consoleLiveBtn.backgroundColor = _consolePaused ? kBgCardSubtle : [kTintGreen colorWithAlphaComponent:0.18];
     [_consoleLiveBtn setTitleColor:_consolePaused ? kInkPrimary : kTintGreen forState:UIControlStateNormal];
     if (_consoleLiveDot) {
@@ -4218,8 +4218,8 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
 
     BOOL isJitBuild = (getenv("GARDEN_JIT_BUILD") && getenv("GARDEN_JIT_BUILD")[0] == '1');
     NSArray<NSString *> *srcItems = isJitBuild
-        ? @[@"SMAPI", @"Engine", @"Boot", @"JIT Log"]
-        : @[@"SMAPI Log", @"Engine Log", @"Boot Log"];
+        ? @[@"SMAPI", SDVL(@"Engine", @"Engine"), SDVL(@"Boot", @"Boot"), SDVL(@"JIT Log", @"JIT Log")]
+        : @[SDVL(@"SMAPI Log", @"SMAPI Log"), SDVL(@"Engine Log", @"Engine Log"), SDVL(@"Boot Log", @"Boot Log")];
     UISegmentedControl *srcSeg = [[UISegmentedControl alloc] initWithItems:srcItems];
     srcSeg.selectedSegmentIndex = MAX(0, MIN((NSInteger)srcItems.count - 1, _consoleSource));
     [srcSeg addTarget:self action:@selector(consoleSourceChanged:) forControlEvents:UIControlEventValueChanged];
@@ -4235,7 +4235,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [ctrlBox addArrangedSubview:fltSeg];
 
     UIStackView *btnRow = mkHStack(8);
-    _consoleLiveBtn = mkIOSButton(_consolePaused ? SDVL(@"Resume", @"Tiếp tục") : @"LIVE", @"dot.radiowaves.left.and.right",
+    _consoleLiveBtn = mkIOSButton(_consolePaused ? SDVL(@"Resume", @"Tiếp tục") : SDVL(@"LIVE", @"LIVE"), @"dot.radiowaves.left.and.right",
         _consolePaused ? kBgCardSubtle : [kTintGreen colorWithAlphaComponent:0.18],
         _consolePaused ? kInkPrimary : kTintGreen, 12.0, UIEdgeInsetsMake(6, 10, 6, 10));
     [_consoleLiveBtn addTarget:self action:@selector(consoleTogglePause) forControlEvents:UIControlEventTouchUpInside];
@@ -4356,7 +4356,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         UIStackView *hpRow = mkHStack(10);
         [hpRow addArrangedSubview:mkAnimatedIconBadge(@"bolt.horizontal.circle.fill", kTintTeal, 32, SDVIconAnimNone)];
         UIStackView *hpTxt = mkVStack(1.5);
-        [hpTxt addArrangedSubview:mkLabel([NSString stringWithFormat:SDVL(@"Active Hot-Patch v%@ (Base IPA v" kSDVAppVersion @")", @"Đang chạy Bản vá nóng v%@ (IPA gốc v" kSDVAppVersion @")"), effVer], 13.5, UIFontWeightSemibold, kInkPrimary)];
+        [hpTxt addArrangedSubview:mkLabel([NSString stringWithFormat:SDVL(@"Active Hot-Patch v%@ (Base IPA v%@)", @"Đang chạy Bản vá nóng v%@ (IPA gốc v%@)"), effVer, kSDVAppVersion], 13.5, UIFontWeightSemibold, kInkPrimary)];
         [hpTxt addArrangedSubview:mkLabel([NSString stringWithFormat:@"SHA-256 %@… · %ld %@", shaShort, (long)[activeHp[@"fileCount"] integerValue], SDVL(@"files", @"tệp")], 11.5, UIFontWeightRegular, kInkSecondary)];
         SDVAppleButton *rbBtn = mkIOSButton(SDVL(@"Rollback", @"Về gốc IPA"), @"arrow.uturn.backward", [kTintOrange colorWithAlphaComponent:0.14], kTintOrange, 12, UIEdgeInsetsMake(7, 10, 7, 10));
         [rbBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];

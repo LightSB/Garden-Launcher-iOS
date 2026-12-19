@@ -418,13 +418,13 @@ static NSString *sdvDetectSourcePlatform(NSString *srcDir, NSString *mainHead, B
             break;
         }
     }
-    if (hasEmergency) return @"Mobile (iOS / Android)";
+    if (hasEmergency) return SDVL(@"Mobile (iOS / Android)", @"Mobile (iOS / Android)");
     if ([mainHead rangeOfString:@"\r\n"].location != NSNotFound) return @"PC Windows";
     if (sawMacJunk) return @"macOS / iOS";
     if ([mainHead rangeOfString:@"whichModData"].location != NSNotFound ||
         [mainHead rangeOfString:@"spacechase0"].location != NSNotFound ||
         [mainHead rangeOfString:@"Pathoschild"].location != NSNotFound) {
-        return @"PC / SMAPI Modded";
+        return SDVL(@"PC / SMAPI Modded", @"PC / SMAPI Modded");
     }
     return SDVL(@"PC / Android / Cross-Platform", @"PC / Android / Đa nền tảng");
 }

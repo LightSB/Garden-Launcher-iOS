@@ -132,7 +132,7 @@ static NSDictionary *sdvBuildBugReportBundle(NSString *docsPath) {
         sdvFmtMemMB(ram.availBytes), (double)ram.deviceBytes / (1024.0 * 1024.0 * 1024.0)];
 
     SDVMobileCtrlConfig *mc = [SDVMobileCtrlConfig loadFromDocuments:docsPath];
-    NSString *ctrlMode = mc.pureGamepadMode ? @"Pure Gamepad" : sdvControlModeDisplayName(mc.mode);
+    NSString *ctrlMode = mc.pureGamepadMode ? SDVL(@"Pure Gamepad", @"Pure Gamepad") : sdvControlModeDisplayName(mc.mode);
 
     NSArray<NSDictionary *> *catalog = docsPath.length ? (modCatalog(docsPath) ?: @[]) : @[];
     NSArray<NSDictionary *> *issues = docsPath.length ? (sdvDiagnoseMods(docsPath) ?: @[]) : @[];
@@ -419,7 +419,7 @@ static NSData *sdvBuildMultipartBody(
     _zipStatusLbl.text = (bytes > 0)
         ? [NSString stringWithFormat:SDVL(@"Ready · %lu logs · %@", @"Sẵn sàng · %lu log · %@"), (unsigned long)cnt, formatBytes(bytes)]
         : SDVL(@"No error logs yet (device & mod list will be sent)", @"Chưa có log lỗi (sẽ gửi thông tin máy & mod)");
-    _sysInfoLbl.text = [NSString stringWithFormat:@"%@ · iOS %@ · v%@ · Mods %@ · %@",
+    _sysInfoLbl.text = [NSString stringWithFormat:SDVL(@"%@ · iOS %@ · v%@ · Mods %@ · %@", @"%@ · iOS %@ · v%@ · Mods %@ · %@"),
         _bundle[@"device"], _bundle[@"iosVersion"], _bundle[@"appVersion"], _bundle[@"modCount"], _bundle[@"controlMode"]];
     if (_topDiagPill) {
         _topDiagPill.text = [NSString stringWithFormat:@"  %@ · iOS %@ · %@  ", _bundle[@"device"], _bundle[@"iosVersion"], formatBytes(bytes)];

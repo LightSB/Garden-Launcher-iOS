@@ -707,7 +707,7 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
 
     // Row 1: Native Segmented Control + Reset + Done
     UIStackView *row1 = mkHStack(7);
-    _seg = [[UISegmentedControl alloc] initWithItems:@[@"Menu Bar", @"XYAB", @"LT/RT", @"Stick", @"SET"]];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[SDVL(@"Menu Bar", @"Menu Bar"), @"XYAB", @"LT/RT", SDVL(@"Stick", @"Stick"), SDVL(@"SET", @"SET")]];
     _seg.selectedSegmentIndex = 0;
     [_seg addTarget:self action:@selector(targetChanged:) forControlEvents:UIControlEventValueChanged];
     [row1 addArrangedSubview:_seg];
@@ -844,9 +844,9 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
             _sl2.minimumValue = 0.05f; _sl2.maximumValue = 1.00f; _sl2.value = _cfg.joyOpacity;
             break;
         case 4:
-            _lbl1.text = @"SET";
+            _lbl1.text = SDVL(@"SET", @"SET");
             _sl1.minimumValue = 1.00f; _sl1.maximumValue = 2.00f; _sl1.value = _cfg.modalScale;
-            _lbl2.text = @"MODS";
+            _lbl2.text = SDVL(@"MODS", @"MODS");
             _sl2.minimumValue = 0.80f; _sl2.maximumValue = 2.00f; _sl2.value = _cfg.drawerScale;
             break;
     }
@@ -1667,7 +1667,7 @@ static UIImage *sdvMakePixelCloudImage(NSInteger variant) {
         self.userInteractionEnabled = NO;
         self.contentMode = UIViewContentModeRedraw;
 
-        NSArray<NSString *> *titles = @[@".NET", @"SMAPI", @"Mods", SDVL(@"Assets", @"Nội dung"), SDVL(@"Ready", @"Vào Game")];
+        NSArray<NSString *> *titles = @[@".NET", @"SMAPI", SDVL(@"Mods", @"Mods"), SDVL(@"Assets", @"Nội dung"), SDVL(@"Ready", @"Vào Game")];
         NSMutableArray<UILabel *> *lbls = [NSMutableArray arrayWithCapacity:titles.count];
         for (NSString *t in titles) {
             UILabel *l = [UILabel new];
@@ -2067,7 +2067,7 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
     SDVPixelBadgeView *ramPill = [SDVPixelBadgeView new];
     ramPill.translatesAutoresizingMaskIntoConstraints = NO;
     _ramPillLbl = [UILabel new];
-    _ramPillLbl.text = @"iOS Native · 0% JIT";
+    _ramPillLbl.text = SDVL(@"iOS Native · 0% JIT", @"iOS Native · 0% JIT");
     _ramPillLbl.font = iosMonoDigits(10.5, UIFontWeightBold);
     _ramPillLbl.textColor = rgb(0xC6F8A8);
     _ramPillLbl.translatesAutoresizingMaskIntoConstraints = NO;
