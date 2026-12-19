@@ -255,10 +255,20 @@ class Program
                     seq.Add(il.Create(OpCodes.Call, vector2Zero));
                     seq.Add(il.Create(OpCodes.Ldloc, vScale));
                     seq.Add(il.Create(OpCodes.Ldc_I4_0));
+                    // layerDepth -1 is drawTextWithShadow's "auto"
+                    // sentinel (the default for most calls); raw
+                    // DrawString treats it as out of [0,1] range and
+                    // the text vanishes / throws (device-confirmed:
+                    // edit-bar labels disappeared). Map negative
+                    // depths to 0.99 so labels draw on top, keep
+                    // explicit depths (e.g. HUD message's 1) as-is.
+                    var keepLayer = il.Create(OpCodes.Ldloc, vLayer);
                     seq.Add(il.Create(OpCodes.Ldloc, vLayer));
-                    // A layer depth of -1 was drawTextWithShadow's
-                    // "auto" sentinel; it is harmless for DrawString
-                    // in these deferred batches.
+                    seq.Add(il.Create(OpCodes.Ldc_R4, 0f));
+                    seq.Add(il.Create(OpCodes.Bge_Un, keepLayer));
+                    seq.Add(il.Create(OpCodes.Ldc_R4, 0.99f));
+                    seq.Add(il.Create(OpCodes.Br, ins));
+                    seq.Add(keepLayer);
                     foreach (var n in seq)
                         il.InsertBefore(ins, n);
                     ins.OpCode = OpCodes.Callvirt;
