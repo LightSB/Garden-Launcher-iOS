@@ -13,9 +13,11 @@ Garden Launcher 只支持 iOS / iPadOS 14.0 及以上，iOS 13 或更低装不�
 | :--- | :--- | :--- |
 | `Garden-Launcher-<版本>-iOS14-15-zh-Hans.ipa` | iOS / iPadOS 14.0 – 15.x | Standard，0% JIT，经典生命周期 |
 | `Garden-Launcher-<版本>-iOS16-27-zh-Hans.ipa` | iOS / iPadOS 16.0 – 27+ | Standard，0% JIT，推荐大多数人用这个 |
+| `Garden-Launcher-<版本>-JIT-iOS16-27-zh-Hans.ipa` | iOS / iPadOS 16.0 – 27+ | ARM64 JIT，需配合 StikDebug / LiveContainer / TrollStore 开启 JIT |
 
-两版都是 Standard 0% JIT：不用任何调试器设置，C# Harmony 模组（含 SVE、里村等大型模组）都能跑。
-中文版不再提供 JIT 版。
+前两版是 Standard 0% JIT：不用任何调试器设置，C# Harmony 模组（含 SVE、里村等大型模组）都能跑。
+JIT 版与 Standard 版 Bundle ID 不同，会作为独立 App 安装，存档和模组不互通；不懂 JIT 的选 Standard 版即可。
+三版下载直链见 [README 下载表](README.md#下载313-简体中文版)。
 
 ## 第二步：签名安装
 

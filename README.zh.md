@@ -38,8 +38,8 @@
 上游原版只有英文和越南文，本 fork 补齐了简体中文，覆盖范围：
 
 - **启动器界面全中文**：安装、Mod 库、存档管理、操作与引擎、联机、设置等 875 条界面字符串，首次启动即可选「简体中文」。
-- **两个自带触控模组中文**：触控工具栏（背包 / 地图 / 任务 / 存档等按钮、按键编辑）和虚拟手柄（摇杆、触控设置）界面均为中文。
-- **SMAPI 中文**：通用模组配置菜单里的 SMAPI 设置项已汉化；控制台日志中模组跳过 / 加载失败的原因（缺依赖、版本太旧、重复安装等）显示中文，方便排查红字报错。
+- **两个自带触控模组中文**：触控工具栏（背包 / 地图 / 任务 / 存档等按钮、按键编辑）和虚拟手柄（摇杆、触控设置）界面均为中文（触控工具栏 178 条 + 虚拟手柄 85 条）；按键编辑页按钮文字阴影已去除，中文更清晰。
+- **SMAPI 中文**：通用模组配置菜单里的 SMAPI 设置项已汉化；控制台日志启动主线（正在加载模组、已加载 N 个模组、模组加载完成等）与模组跳过 / 加载失败的原因（缺依赖、版本太旧、重复安装等）共 160 条显示中文，方便排查红字报错。
 - **中文文档**：本页 + [中文安装指南](INSTALL.zh.md)。
 - 英文、越南文界面保留，随时可在设置里切换（EN → VI → 中文）。
 
@@ -55,8 +55,9 @@
 | :--- | :--- | :--- |
 | **iOS 14–15 版** | iOS / iPadOS 14.0 – 15.x | [Garden-Launcher-3.0.13-iOS14-15-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.13/Garden-Launcher-3.0.13-iOS14-15-zh-Hans.ipa) |
 | **iOS 16–27 版（推荐）** | iOS / iPadOS 16.0 – 27+ | [Garden-Launcher-3.0.13-iOS16-27-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.13/Garden-Launcher-3.0.13-iOS16-27-zh-Hans.ipa) |
+| **JIT 版** | iOS / iPadOS 16.0 – 27+ | [Garden-Launcher-3.0.13-JIT-iOS16-27-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.13/Garden-Launcher-3.0.13-JIT-iOS16-27-zh-Hans.ipa) |
 
-两版都是 Standard 0% JIT：不用任何调试器设置，就能跑真正的 C# Harmony 模组，包括 SVE（星露谷扩展）、里村等大型模组。全部版本见 [Releases](https://github.com/LightSB/Garden-Launcher-iOS/releases)。
+前两版是 Standard 0% JIT：不用任何调试器设置，就能跑真正的 C# Harmony 模组，包括 SVE（星露谷扩展）、里村等大型模组，大多数人选这两版即可。JIT 版为 ARM64 JIT 引擎，需配合 StikDebug / LiveContainer / TrollStore 开启 JIT 后使用，不懂 JIT 的不用下这一版。全部版本见 [Releases](https://github.com/LightSB/Garden-Launcher-iOS/releases)。
 
 不知道自己的系统版本：设置 → 通用 → 关于本机 → iOS 版本。iOS 13 或更低无法安装。
 
@@ -95,13 +96,13 @@
 - **导入游戏文件报错**：确认是 PC 1.6.15 版文件，不要用手机版或旧版本文件；压缩包需包含 `Content/` 文件夹。
 - **模组加载红字**：三指双击打开 Mod 管理看 SMAPI 日志，常见原因（缺前置依赖、模组版本太旧、重复安装）已汉化显示，按提示补齐或更新模组。
 - **触控按钮是英文**：把游戏内语言设为中文；个别键位名称（P / I / B / Q / ALT / ESC 等）保留英文，与键盘对应。
-- **需要越狱吗**：不需要。Standard 版 0% JIT，普通侧载即可。
+- **需要越狱吗**：不需要。Standard 版 0% JIT，普通侧载即可；JIT 版需另行配合 StikDebug 等工具开启 JIT。
 
 ---
 
 ## 自动构建说明
 
-`.github/workflows/build-zh-ipa.yml` 用 GitHub Actions 矩阵构建两版中文 IPA：在 macOS 上按各版本最低系统（iOS 14.0 / 16.0）重新编译开源原生启动器（`ModGarden/Embedded.m`，含中文词典 `ModGarden/LocalizationZh.m`），替换进上游对应版本 Release IPA；两个自带 C# 触控模组和 SMAPI 日志用 IL 字符串替换汉化（`scripts/ilpatch/`），不重编、不需要游戏文件。
+`.github/workflows/build-zh-ipa.yml` 用 GitHub Actions 矩阵构建三版中文 IPA（iOS 14–15 / iOS 16–27 / JIT）：在 macOS 上按各版本最低系统（iOS 14.0 / 16.0）重新编译开源原生启动器（`ModGarden/Embedded.m`，含中文词典 `ModGarden/LocalizationZh.m`），替换进上游对应版本 Release IPA；两个自带 C# 触控模组和 SMAPI 日志用 IL 字符串替换汉化（`scripts/ilpatch/`），不重编、不需要游戏文件。
 
 之所以不从零打包：完整打包需要基础 SDViosport runtime IPA 和补丁后的 runtime DLL，这些不在本仓库里（见上游 README 的 Building 章节），上游 Release IPA 已包含它们。
 
