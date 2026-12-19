@@ -1,0 +1,53 @@
+{
+    /*********
+    ** Date formatting
+    *********/
+    "generic.date": "{{season}}{{day}}日",
+    "generic.date-with-year": "第{{year}}年{{season}}{{day}}日",
+
+
+    /*********
+    ** Generic Mod Config Menu UI
+    *********/
+    // 'SMAPI features' section
+    "config.section.features": "SMAPI 功能",
+
+    "config.check-for-updates.name": "检查更新",
+    "config.check-for-updates.desc": "加载游戏时是否自动检查 SMAPI 和模组的新版本。如有新版本，控制台会显示提醒。即使离线或网络慢也不影响加载速度，因为检查在后台进行。",
+
+    "config.check-content-integrity.name": "检查内容完整性",
+    "config.check-content-integrity.desc": "SMAPI 是否检查游戏内容文件是否存在且未被修改。几乎总是应该开启。如果禁用，SMAPI 会在日志里记录警告，方便他人帮你排查问题时看到。",
+
+    "config.read-console-input.name": "读取控制台输入",
+    "config.read-console-input.desc": "SMAPI 是否监听控制台输入。禁用后将无法使用控制台命令。在某些 Linux 系统上，禁用可能降低 CPU 占用。",
+
+    // 'Console window' section
+    "config.section.console-window": "控制台窗口",
+
+    "config.developer-mode.name": "开发者模式",
+    "config.developer-mode.desc": "是否在 SMAPI 控制台窗口显示更多信息，供模组开发者使用。不推荐大多数玩家开启。",
+
+    "config.color-scheme.name": "配色方案",
+    "config.color-scheme.desc": "SMAPI 控制台窗口文字的配色方案。不影响游戏、模组或 SMAPI 日志文件。",
+    "config.color-scheme.options.AutoDetect": "自动检测",
+    "config.color-scheme.options.AutoDetect.on-windows": "自动检测（推荐）",
+    "config.color-scheme.options.DarkBackground": "浅色文字（深色背景）",
+    "config.color-scheme.options.LightBackground": "深色文字（浅色背景）",
+    "config.color-scheme.options.None": "无颜色",
+
+    // 'Verbose logging' section
+    "config.section.verbose-logs": "详细日志",
+
+    "config.section.verbose-logs.explanation": "为了方便排查问题，SMAPI 和许多模组可以向 SMAPI 日志发送额外信息（称为“详细日志”）。这可能影响性能，通常应保持禁用。",
+
+    "config.enable-for.name": "启用范围",
+    "config.enable-for.desc": "选择为哪些模组启用详细日志。",
+    "config.enable-for.options.all": "全部（不推荐）",
+    "config.enable-for.options.selected": "下方选中的模组",
+
+    "config.enable-for-smapi.name": "SMAPI",
+    "config.enable-for-smapi.desc": "是否为 SMAPI 本身启用详细日志。",
+
+    "config.enable-for-mod.name": "{{modName}}",
+    "config.enable-for-mod.desc": "是否为“{{modName}}”模组启用详细日志。"
+}

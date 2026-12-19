@@ -55,6 +55,12 @@ def main() -> None:
              "touch_zh.json"),
             (APP + "Mods/SDViOSTouchControls/SDViOSTouchControlsMod.dll",
              "touch_zh.json"),
+            # SMAPI console messages (errors / skipped-mod reasons /
+            # update notices). Boot-progress anchor lines the launcher
+            # parses ("Loading mods...", "Mods loaded and ready!", ...)
+            # stay English on purpose; see smapi_zh.json.
+            (APP + "Frameworks/SDVModGarden.framework/BundledSMAPI/"
+             "StardewModdingAPI.dll", "smapi_zh.json"),
         ]
         if shutil.which("dotnet") and ilpatch.is_dir():
             for rel, dict_name in mod_dlls:
@@ -63,14 +69,36 @@ def main() -> None:
                     print(f"ilpatch skipped, missing {rel}")
                     continue
                 patched = dll_path.with_suffix(".patched.dll")
+                # Extra args are assembly search dirs for Cecil:
+                # SMAPI metadata references MonoGame (app root) and
+                # smapi-internal DLLs when writing.
                 sp.run(
                     ["dotnet", "run", "--project", str(ilpatch), "--",
-                     str(dll_path), str(ilpatch / dict_name), str(patched)],
+                     str(dll_path), str(ilpatch / dict_name), str(patched),
+                     str(root / APP),
+                     str(root / APP / "Frameworks/SDVModGarden.framework"
+                         / "BundledSMAPI" / "smapi-internal")],
                     check=True,
                 )
                 os.replace(patched, dll_path)
         else:
             print("ilpatch skipped: dotnet not available")
+
+        # SMAPI's own i18n: upstream zh.json only translates the date
+        # format (rest is TODO English). Ship a full translation so the
+        # Generic Mod Config Menu SMAPI section is Chinese when the
+        # game language is Chinese. Changing StardewModdingAPI.dll
+        # above also changes its hash, which makes the launcher
+        # re-sync smapi-internal (including this file) on next launch.
+        zh_i18n_src = ilpatch / "smapi_i18n_zh.json"
+        zh_i18n_dst = (root / APP / "Frameworks/SDVModGarden.framework"
+                       / "BundledSMAPI" / "smapi-internal" / "i18n"
+                       / "zh.json")
+        if zh_i18n_src.is_file() and zh_i18n_dst.is_file():
+            zh_i18n_dst.write_bytes(zh_i18n_src.read_bytes())
+            print("SMAPI i18n zh.json replaced with full translation")
+        else:
+            print("SMAPI i18n zh.json not replaced (missing source/target)")
 
         app = root / APP
         # Ad-hoc sign inside-out so the IPA is installable by re-signing tools.
