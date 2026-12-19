@@ -582,7 +582,8 @@ namespace SDVMobileControls
         }
 
         /// <summary>
-        /// Draws text with Utility.drawTextWithShadow using Game1.smallFont, transparently retrying
+        /// Draws text directly (no Utility.drawTextWithShadow: its shadow smudged Chinese labels)
+        /// using Game1.smallFont, transparently retrying
         /// with ASCII-folded Vietnamese text when vanilla English SmallFont lacks Vietnamese glyphs.
         /// </summary>
         public static bool DrawSmallFontSafe(SpriteBatch sb, string text, Vector2 pos, Color color, float scale)
@@ -591,7 +592,7 @@ namespace SDVMobileControls
                 return false;
             try
             {
-                Utility.drawTextWithShadow(sb, text, Game1.smallFont, pos, color, scale, -1f, -1, -1, 1f, 0); // numShadows 0: no label shadow (zh build)
+                sb.DrawString(Game1.smallFont, text, pos, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f); // direct: no label shadow (zh build)
                 return true;
             }
             catch
@@ -601,7 +602,7 @@ namespace SDVMobileControls
                 {
                     try
                     {
-                        Utility.drawTextWithShadow(sb, ascii, Game1.smallFont, pos, color, scale, -1f, -1, -1, 1f, 0);
+                        sb.DrawString(Game1.smallFont, ascii, pos, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
                         return true;
                     }
                     catch { }

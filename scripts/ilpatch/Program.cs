@@ -49,11 +49,15 @@ class Program
             int shadows = RemoveLabelShadows(module);
             if (shadows < 0)
                 return 1;
+            int direct = ReplaceDrawTextWithShadow(module);
+            if (direct < 0)
+                return 1;
             module.Write(args[2]);
             Console.WriteLine(
                 $"ilpatch {Path.GetFileName(args[0])}: {replaced} ldstr replaced, " +
                 $"{seen.Count}/{dict.Count} dictionary entries matched, " +
-                $"{shadows} label-shadow constants zeroed");
+                $"{shadows} label-shadow constants zeroed, " +
+                $"{direct} drawTextWithShadow calls made direct");
             if (seen.Count == 0)
             {
                 Console.Error.WriteLine("ilpatch: no dictionary entries matched");
@@ -148,34 +152,134 @@ class Program
             zeroed += count;
         }
 
-        // DrawSmallFontSafe: Utility.drawTextWithShadow(..., numShadows: 3)
-        // -> 0 shadows, plain text. This is the smallFont path used for
-        // edit-bar buttons and other centered labels.
-        var drawSafe = FindMethod(module, "PixelUi", "DrawSmallFontSafe");
-        if (drawSafe != null)
+        return zeroed;
+    }
+
+
+    // Utility.drawTextWithShadow still rendered a heavy shadow under
+    // the edit-bar / inspector labels on device even with
+    // numShadows: 0 (the shadow intensity / offsets were still
+    // passed), so bypass it entirely: rewrite every call in the
+    // module to a plain SpriteBatch.DrawString with the same font,
+    // text, position, color, scale and layer depth. This covers
+    // PixelUi.DrawSmallFontSafe (edit bar, inspector size bar and
+    // every other centered smallFont label), LanCoopHelper's
+    // TryDrawSmallFont and ModEntry's HUD-message text, which were
+    // the only remaining shadowed text paths in SDVMobileControls.
+    // Returns the number of calls rewritten, or -1 on pattern drift.
+    static int ReplaceDrawTextWithShadow(ModuleDefinition module)
+    {
+        TypeReference FindRef(string fullName)
         {
-            int count = 0;
-            var ins = drawSafe.Body.Instructions;
-            for (int i = 0; i + 1 < ins.Count; i++)
+            foreach (var t in module.GetTypeReferences())
+                if (t.FullName == fullName) return t;
+            return null;
+        }
+        var spriteBatch = FindRef(
+            "Microsoft.Xna.Framework.Graphics.SpriteBatch");
+        var spriteFont = FindRef(
+            "Microsoft.Xna.Framework.Graphics.SpriteFont");
+        var vector2 = FindRef("Microsoft.Xna.Framework.Vector2");
+        var color = FindRef("Microsoft.Xna.Framework.Color");
+        var spriteEffects = FindRef(
+            "Microsoft.Xna.Framework.Graphics.SpriteEffects");
+        if (spriteBatch == null || spriteFont == null || vector2 == null
+            || color == null || spriteEffects == null)
+            return 0; // no text drawing in this module
+
+        var drawString = new MethodReference(
+            "DrawString", module.TypeSystem.Void, spriteBatch)
+        { HasThis = true };
+        foreach (var pt in new TypeReference[] {
+            spriteFont, module.TypeSystem.String, vector2, color,
+            module.TypeSystem.Single, vector2, module.TypeSystem.Single,
+            spriteEffects, module.TypeSystem.Single })
+            drawString.Parameters.Add(new ParameterDefinition(pt));
+        var vector2Zero = new MethodReference(
+            "get_Zero", vector2, vector2) { HasThis = false };
+
+        int count = 0;
+        void Walk(TypeDefinition type)
+        {
+            foreach (var method in type.Methods)
             {
-                if (ins[i].OpCode == OpCodes.Ldc_I4_3
-                    && ins[i + 1].Operand is MethodReference next
-                    && next.Name == "drawTextWithShadow")
+                if (!method.HasBody) continue;
+                var body = method.Body;
+                var il = body.GetILProcessor();
+                VariableDefinition vText = null, vFont = null,
+                    vPos = null, vColor = null, vScale = null,
+                    vLayer = null;
+                foreach (var ins in new List<Instruction>(
+                             body.Instructions))
                 {
-                    ins[i].OpCode = OpCodes.Ldc_I4_0;
+                    if (!(ins.Operand is MethodReference mr)
+                        || mr.Name != "drawTextWithShadow"
+                        || mr.Parameters.Count != 11)
+                        continue;
+                    if (vText == null)
+                    {
+                        body.InitLocals = true;
+                        vText = new VariableDefinition(
+                            module.TypeSystem.String);
+                        vFont = new VariableDefinition(spriteFont);
+                        vPos = new VariableDefinition(vector2);
+                        vColor = new VariableDefinition(color);
+                        vScale = new VariableDefinition(
+                            module.TypeSystem.Single);
+                        vLayer = new VariableDefinition(
+                            module.TypeSystem.Single);
+                        foreach (var v in new[] { vText, vFont, vPos,
+                                     vColor, vScale, vLayer })
+                            body.Variables.Add(v);
+                    }
+                    // Stack: sb, text, font, pos, color, scale,
+                    // layerDepth, hOffset, vOffset, intensity,
+                    // numShadows. Drop the shadow arguments, stash
+                    // the rest, then reload in DrawString order:
+                    // sb, font, text, pos, color, 0, Vector2.Zero,
+                    // scale, SpriteEffects.None, layerDepth.
+                    var seq = new List<Instruction>();
+                    for (int i = 0; i < 4; i++)
+                        seq.Add(il.Create(OpCodes.Pop));
+                    seq.Add(il.Create(OpCodes.Stloc, vLayer));
+                    seq.Add(il.Create(OpCodes.Stloc, vScale));
+                    seq.Add(il.Create(OpCodes.Stloc, vColor));
+                    seq.Add(il.Create(OpCodes.Stloc, vPos));
+                    seq.Add(il.Create(OpCodes.Stloc, vFont));
+                    seq.Add(il.Create(OpCodes.Stloc, vText));
+                    seq.Add(il.Create(OpCodes.Ldloc, vFont));
+                    seq.Add(il.Create(OpCodes.Ldloc, vText));
+                    seq.Add(il.Create(OpCodes.Ldloc, vPos));
+                    seq.Add(il.Create(OpCodes.Ldloc, vColor));
+                    seq.Add(il.Create(OpCodes.Ldc_R4, 0f));
+                    seq.Add(il.Create(OpCodes.Call, vector2Zero));
+                    seq.Add(il.Create(OpCodes.Ldloc, vScale));
+                    seq.Add(il.Create(OpCodes.Ldc_I4_0));
+                    seq.Add(il.Create(OpCodes.Ldloc, vLayer));
+                    // A layer depth of -1 was drawTextWithShadow's
+                    // "auto" sentinel; it is harmless for DrawString
+                    // in these deferred batches.
+                    foreach (var n in seq)
+                        il.InsertBefore(ins, n);
+                    ins.OpCode = OpCodes.Callvirt;
+                    ins.Operand = drawString;
                     count++;
                 }
             }
-            if (count != 2)
-            {
-                Console.Error.WriteLine(
-                    $"ilpatch: PixelUi.DrawSmallFontSafe shadow pattern changed " +
-                    $"(zeroed {count}, expected 2)");
-                return -1;
-            }
-            zeroed += count;
+            foreach (var nested in type.NestedTypes) Walk(nested);
         }
-        return zeroed;
+        foreach (var type in module.Types) Walk(type);
+
+        bool isMobile = FindMethod(module, "MobileControlsEngine",
+            "DrawEditStudioButton") != null;
+        if (isMobile && count != 4)
+        {
+            Console.Error.WriteLine(
+                $"ilpatch: drawTextWithShadow pattern changed " +
+                $"(rewrote {count}, expected 4)");
+            return -1;
+        }
+        return count;
     }
 
     static MethodDefinition FindMethod(ModuleDefinition module,

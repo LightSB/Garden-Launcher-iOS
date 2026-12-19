@@ -3117,7 +3117,7 @@ namespace SDVMobileControls
                 }
 
                 Vector2 textPos = new Vector2(digitPos.X + 32f, digitPos.Y - 33f);
-                Utility.drawTextWithShadow(b, msg, Game1.smallFont, textPos, Game1.textColor * alpha, 1f, 1f, -1, -1, alpha);
+                b.DrawString(Game1.smallFont, msg, textPos, Game1.textColor * alpha, 0f, Vector2.Zero, 1f, SpriteEffects.None, 1f); // direct: no text shadow (zh build)
                 return false;
             }
             catch

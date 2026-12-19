@@ -1278,7 +1278,7 @@ namespace SDVMobileControls
                 }
                 float x = leftAlign ? (r.X + 4f) : (r.X + (r.Width - sz.X) * 0.5f);
                 float y = r.Y + (r.Height - sz.Y) * 0.5f + 1f;
-                Utility.drawTextWithShadow(sb, text, Game1.smallFont, new Vector2(x, y), color, scale);
+                sb.DrawString(Game1.smallFont, text, new Vector2(x, y), color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f); // direct: no label shadow (zh build)
                 return true;
             }
             catch
