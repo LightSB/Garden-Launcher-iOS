@@ -94,5 +94,21 @@
  "Tap '+ New Save' to create a snapshot": "点按“+ 新建存档”创建快照",
  "Undo": "撤销",
  "Up": "上",
- "item": "物品"
+ "item": "物品",
+ "ACT": "动作",
+ "BAG": "背包",
+ "CHAT": "聊天",
+ "CTL": "控制",
+ "EDIT": "编辑",
+ "HIDE": "隐藏",
+ "JOY": "摇杆",
+ "JOYSTICK": "摇杆",
+ "KEY": "按键",
+ "MAP": "地图",
+ "QST": "任务",
+ "ROW": "行",
+ "Reset": "重置",
+ "SAVE": "存档",
+ "USE": "使用",
+ "XFER": "转移"
 }
