@@ -140,11 +140,13 @@ class Program
                         && prop != "ShowToolHitLocation")
                         continue;
                     var prev = ins[i - 1];
-                    int? val = prev.OpCode == OpCodes.Ldc_I4_0 ? 0
-                        : prev.OpCode == OpCodes.Ldc_I4_1 ? 1
-                        : prev.OpCode == OpCodes.Ldc_I4_2 ? 2
-                        : prev.OpCode == OpCodes.Ldc_I4
-                            && prev.Operand is int v ? v : (int?)null;
+                    int val;
+                    if (prev.OpCode == OpCodes.Ldc_I4_0) val = 0;
+                    else if (prev.OpCode == OpCodes.Ldc_I4_1) val = 1;
+                    else if (prev.OpCode == OpCodes.Ldc_I4_2) val = 2;
+                    else if (prev.OpCode == OpCodes.Ldc_I4
+                        && prev.Operand is int) val = (int)prev.Operand;
+                    else continue;
                     if (val != ft[0]) continue;
                     prev.OpCode = ft[1] == 1 ? OpCodes.Ldc_I4_1
                         : OpCodes.Ldc_I4_2;
@@ -154,6 +156,7 @@ class Program
                 }
             }
         }
+        Console.WriteLine($"ilpatch defaults hits: {string.Join(",", hits)}");
         return hasMobileConfig && hits.Count < wanted.Count ? hits.Count : patched;
     }
 
