@@ -171,9 +171,9 @@ namespace SDVMobileControls
 
     public sealed class MobileConfig
     {
-        public MobileControlMode Mode { get; set; } = MobileControlMode.InvisibleJoystick2Btn;
+        public MobileControlMode Mode { get; set; } = MobileControlMode.VisibleJoystick2Btn; // zh fork default: visible joystick + 2 buttons
         public bool AutoTool { get; set; } = false; // Auto-ON in Tap-to-Move, OFF by default in Joystick modes
-        public bool AutoAttack { get; set; } = false; // Default OFF
+        public bool AutoAttack { get; set; } = true; // zh fork default ON
         public bool PinchZoom { get; set; } = true;
         public bool ShowTouchHint { get; set; } = false; // Default OFF (no flashing on invisible buttons!)
         public bool ShowTopUtility { get; set; } = true;
@@ -191,7 +191,7 @@ namespace SDVMobileControls
         public bool ShowEmoteButton { get; set; } = true;         // Smiley-face pixel Emote button in top utility bar
         public bool RestoreToolAfterAuto { get; set; } = false;   // Optional: restore previous slot after Auto-Tool finishes
         public bool ShowSpecButton { get; set; } = true;          // Context SPEC (Parry/Slam) button when holding MeleeWeapon
-        public bool AutoCombatMode { get; set; } = false;         // Auto-switch to Joystick in Mines/Volcano + quick CTL toggle pill
+        public bool AutoCombatMode { get; set; } = true; // zh fork default ON         // Auto-switch to Joystick in Mines/Volcano + quick CTL toggle pill
         public bool AutoHideOnGamepad { get; set; } = true;       // Auto-hide touch buttons when Bluetooth controller is active
         public bool AutoPauseOnBackground { get; set; } = true;   // Auto-pause when Notification/Control Center or switching apps
         public bool FishingHaptic { get; set; } = true;           // Light iOS haptic tap when fish bites
@@ -209,7 +209,7 @@ namespace SDVMobileControls
         public int ToolbarVisibleRows { get; set; } = 0;          // 0 = Auto full-height, or 4..12 visible slots per column
         public int ToolbarSide { get; set; } = 0;                 // 0 = Left edge, 1 = Right edge
         public float ToolbarY { get; set; } = 0.50f;              // 0.0..1.0 vertical alignment when shorter than screen height
-        public bool ShowToolHitLocation { get; set; } = false;    // Default OFF: red tool hit box disabled (green/red seed/furniture placement still shows!)
+        public bool ShowToolHitLocation { get; set; } = true;    // zh fork default ON: red tool hit box shown
         public bool PureGamepadMode { get; set; } = false;        // Pure Gamepad Mode (disables virtual touch HUD & touch interceptors from boot)
         public bool ShowGamepadCursor { get; set; } = true;       // Show cursor in menus & while steering R-Stick with a controller
         public bool LayoutMagnet { get; set; } = true;            // Magnetic snap + smart guides in Edit Layout (default ON!)
@@ -249,7 +249,7 @@ namespace SDVMobileControls
 
         // v2.0.3 Self-Made Custom HUD & PC Key Appearance (realtime synced via .garden/sdv_mobile_ctrl.cfg)
         // Style: 0 = 16-bit Self-Drawn Pixel Art, 1 = Modern Smooth Rounded Glass (9-slice)
-        public int HudStyle { get; set; } = 0;
+        public int HudStyle { get; set; } = 1; // zh fork default: smooth/modern
         public string HudColorHex { get; set; } = "6B4423";
         public float HudOpacity { get; set; } = 0.90f;
         public float HudScale { get; set; } = 1.00f;
@@ -749,7 +749,7 @@ namespace SDVMobileControls
                     {
                         case "mode":
                             if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m))
-                                Mode = (m >= 0 && m <= 4) ? (MobileControlMode)m : MobileControlMode.InvisibleJoystick2Btn;
+                                Mode = (m >= 0 && m <= 4) ? (MobileControlMode)m : MobileControlMode.VisibleJoystick2Btn;
                             break;
                         case "autotool": break; // Legacy v2.0.6 key (was default ON) -> migrated to autotool2 (default OFF)
                         case "autotool2":
@@ -890,7 +890,7 @@ namespace SDVMobileControls
                 if (!sawAutoTool2)
                     AutoTool = (Mode == MobileControlMode.TapToMove);
                 if (!sawToolHitbox2)
-                    ShowToolHitLocation = false;
+                    ShowToolHitLocation = true; // zh fork: default ON when key absent
                 Revision++;
             }
             catch

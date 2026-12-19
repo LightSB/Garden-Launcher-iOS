@@ -45,6 +45,16 @@ class Program
             var seen = new HashSet<string>();
             foreach (var type in module.Types)
                 replaced += PatchType(type, dict, seen);
+            int defaultsPatched = PatchMobileDefaults(module, out bool hasMobileConfig);
+            if (hasMobileConfig && defaultsPatched < 5)
+            {
+                Console.Error.WriteLine(
+                    $"ilpatch: MobileConfig defaults patched {defaultsPatched}/5, aborting");
+                return 1;
+            }
+            if (defaultsPatched > 0)
+                Console.WriteLine(
+                    $"ilpatch: zh fork defaults applied, {defaultsPatched} site(s)");
             module.Write(args[2]);
             Console.WriteLine(
                 $"ilpatch {Path.GetFileName(args[0])}: {replaced} ldstr replaced, " +
@@ -79,6 +89,72 @@ class Program
         foreach (var nested in type.NestedTypes)
             replaced += PatchType(nested, dict, seen);
         return replaced;
+    }
+
+    // zh fork first-install defaults (saved user config untouched):
+    // visible joystick + 2 buttons (Mode 1->2), AutoAttack on,
+    // AutoCombatMode on, tool hit box on, smooth/modern HUD style.
+    // Constructor initializers are rewritten for all five; outside the
+    // constructor only the Mode invalid-value fallback and the
+    // tool-hitbox migration default are rewritten, so parsing a saved
+    // config value is never overridden.
+    static int PatchMobileDefaults(ModuleDefinition module,
+        out bool hasMobileConfig)
+    {
+        hasMobileConfig = false;
+        var wanted = new Dictionary<string, int[]>
+        {
+            { "Mode", new[] { 1, 2 } },
+            { "AutoAttack", new[] { 0, 1 } },
+            { "AutoCombatMode", new[] { 0, 1 } },
+            { "ShowToolHitLocation", new[] { 0, 1 } },
+            { "HudStyle", new[] { 0, 1 } },
+        };
+        var hits = new HashSet<string>();
+        int patched = 0;
+        foreach (var type in module.Types)
+        {
+            if (type.Name != "MobileConfig") continue;
+            hasMobileConfig = true;
+            foreach (var method in type.Methods)
+            {
+                if (!method.HasBody) continue;
+                bool ctor = method.Name == ".ctor";
+                var ins = method.Body.Instructions;
+                for (int i = 1; i < ins.Count; i++)
+                {
+                    string prop = null;
+                    if (ins[i].OpCode == OpCodes.Stfld
+                        && ins[i].Operand is FieldReference fr
+                        && fr.Name.StartsWith("<")
+                        && fr.Name.EndsWith(">k__BackingField"))
+                        prop = fr.Name.Substring(1, fr.Name.Length - 16);
+                    else if ((ins[i].OpCode == OpCodes.Call
+                            || ins[i].OpCode == OpCodes.Callvirt)
+                        && ins[i].Operand is MethodReference mr
+                        && mr.Name.StartsWith("set_"))
+                        prop = mr.Name.Substring(4);
+                    if (prop == null || !wanted.TryGetValue(prop, out var ft))
+                        continue;
+                    if (!ctor && prop != "Mode"
+                        && prop != "ShowToolHitLocation")
+                        continue;
+                    var prev = ins[i - 1];
+                    int? val = prev.OpCode == OpCodes.Ldc_I4_0 ? 0
+                        : prev.OpCode == OpCodes.Ldc_I4_1 ? 1
+                        : prev.OpCode == OpCodes.Ldc_I4_2 ? 2
+                        : prev.OpCode == OpCodes.Ldc_I4
+                            && prev.Operand is int v ? v : (int?)null;
+                    if (val != ft[0]) continue;
+                    prev.OpCode = ft[1] == 1 ? OpCodes.Ldc_I4_1
+                        : OpCodes.Ldc_I4_2;
+                    prev.Operand = null;
+                    hits.Add(prop);
+                    patched++;
+                }
+            }
+        }
+        return hasMobileConfig && hits.Count < wanted.Count ? hits.Count : patched;
     }
 
 }

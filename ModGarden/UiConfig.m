@@ -343,7 +343,7 @@ static long long sdvNextRev(void) {
 }
 
 -(void)resetHudAppearanceDefaults {
-    self.hudStyle = 0;
+    self.hudStyle = 1; // zh fork default: smooth/modern
     self.hudColorHex = @"6B4423";
     self.hudOpacity = 0.90f;
     self.hudScale = 1.00f;
@@ -359,9 +359,9 @@ static long long sdvNextRev(void) {
 
 +(instancetype)defaults {
     SDVMobileCtrlConfig *c = [SDVMobileCtrlConfig new];
-    c.mode = 1;
+    c.mode = 2; // zh fork default: visible joystick + 2 buttons (upstream: 1 = invisible)
     c.autoTool = NO; // Default OFF
-    c.autoAttack = NO;
+    c.autoAttack = YES; // zh fork default ON
     c.pinchZoom = YES;
     c.showTouchHint = NO; // Default OFF (no flashing!)
     c.showTopUtility = YES;
@@ -376,7 +376,7 @@ static long long sdvNextRev(void) {
     c.showEmoteButton = YES;
     c.restoreToolAfterAuto = NO;
     c.showSpecButton = YES;
-    c.autoCombatMode = NO;
+    c.autoCombatMode = YES; // zh fork default ON
     c.autoHideOnGamepad = YES;
     c.autoPauseOnBackground = YES;
     c.fishingHaptic = YES;
@@ -389,7 +389,7 @@ static long long sdvNextRev(void) {
     c.toolbarVisibleRows = 0;
     c.toolbarSide = 0;
     c.toolbarY = 0.50f;
-    c.showToolHitLocation = NO;
+    c.showToolHitLocation = YES; // zh fork default ON
     c.batterySaverFpsMode = 0;
     c.menuFps30 = NO;
     c.pixelOpacity = 1.00f;
@@ -421,7 +421,7 @@ static long long sdvNextRev(void) {
         NSString *v = [[line substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if ([k isEqualToString:@"mode"]) {
             NSInteger m = v.integerValue;
-            c.mode = (m >= 0 && m <= 4) ? m : 1;
+            c.mode = (m >= 0 && m <= 4) ? m : 2;
         } else if ([k isEqualToString:@"autotool2"]) {
             c.autoTool = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
             hasAutoTool2 = YES;
