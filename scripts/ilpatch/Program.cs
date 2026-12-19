@@ -128,7 +128,7 @@ class Program
                         && ins[i].Operand is FieldReference fr
                         && fr.Name.StartsWith("<")
                         && fr.Name.EndsWith(">k__BackingField"))
-                        prop = fr.Name.Substring(1, fr.Name.Length - 16);
+                        prop = fr.Name.Substring(1, fr.Name.Length - 17);
                     else if ((ins[i].OpCode == OpCodes.Call
                             || ins[i].OpCode == OpCodes.Callvirt)
                         && ins[i].Operand is MethodReference mr
