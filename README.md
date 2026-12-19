@@ -48,15 +48,17 @@
 
 ---
 
-## 下载（3.0.13 简体中文版）
+## 下载（3.0.14 简体中文版）
+
+上游 3.0.14 更新：修复 iPad 报错页布局、地图重载黑屏循环，ItemGrabMenu（含 Chests Anywhere）SMAPI 覆盖层支持触控。中文汉化与默认设置保持不变。
 
 按你的 iOS 版本选一版下载：
 
 | 版本 | 适用系统 | 下载 |
 | :--- | :--- | :--- |
-| **iOS 14–15 版** | iOS / iPadOS 14.0 – 15.x | [Garden-Launcher-3.0.13-iOS14-15-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.13/Garden-Launcher-3.0.13-iOS14-15-zh-Hans.ipa) |
-| **iOS 16–27 版（推荐）** | iOS / iPadOS 16.0 – 27+ | [Garden-Launcher-3.0.13-iOS16-27-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.13/Garden-Launcher-3.0.13-iOS16-27-zh-Hans.ipa) |
-| **JIT 版** | iOS / iPadOS 16.0 – 27+ | [Garden-Launcher-3.0.13-JIT-iOS16-27-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.13/Garden-Launcher-3.0.13-JIT-iOS16-27-zh-Hans.ipa) |
+| **iOS 14–15 版** | iOS / iPadOS 14.0 – 15.x | [Garden-Launcher-3.0.14-iOS14-15-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.14/Garden-Launcher-3.0.14-iOS14-15-zh-Hans.ipa) |
+| **iOS 16–27 版（推荐）** | iOS / iPadOS 16.0 – 27+ | [Garden-Launcher-3.0.14-iOS16-27-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.14/Garden-Launcher-3.0.14-iOS16-27-zh-Hans.ipa) |
+| **JIT 版** | iOS / iPadOS 16.0 – 27+ | [Garden-Launcher-3.0.14-JIT-iOS16-27-zh-Hans.ipa](https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.14/Garden-Launcher-3.0.14-JIT-iOS16-27-zh-Hans.ipa) |
 
 前两版是 Standard 0% JIT：不用任何调试器设置，就能跑真正的 C# Harmony 模组，包括 SVE（星露谷扩展）、里村等大型模组，大多数人选这两版即可。JIT 版为 ARM64 JIT 引擎，需配合 StikDebug / LiveContainer / TrollStore 开启 JIT 后使用，不懂 JIT 的不用下这一版。全部版本见 [Releases](https://github.com/LightSB/Garden-Launcher-iOS/releases)。
 
