@@ -2358,7 +2358,8 @@ namespace SDVMobileControls
             sb.Draw(_pixel, r, fill);
             DrawRectOutline(sb, r, 1, Color.Lerp(fill, Color.White, enabled ? 0.38f : 0.12f));
             int fs = Math.Max(1, _vpH / 300);
-            // Label text shadow removed (zh build).
+            var shadowText = new Rectangle(r.X + 1, r.Y + 2, r.Width, r.Height);
+            DrawCenteredGameText(sb, _pixel, _bridge, text, shadowText, Color.Black * 0.78f, scale, fs);
             DrawCenteredGameText(sb, _pixel, _bridge, text, r, enabled ? Color.White : new Color(151, 161, 177), scale, fs);
         }
 

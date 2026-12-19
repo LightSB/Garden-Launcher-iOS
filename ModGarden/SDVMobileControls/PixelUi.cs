@@ -383,9 +383,9 @@ namespace SDVMobileControls
                 Color ink = lightSurface
                     ? (new Color(26, 28, 36) * textAlpha)
                     : (new Color(252, 246, 232) * textAlpha);
-                // Label text shadow removed (zh build): offset dark copy
-                // under Chinese labels read as a heavy smudge.
-                Color shCol = Color.Transparent;
+                Color shCol = lightSurface
+                    ? (Color.White * (0.45f * finalAlpha))
+                    : (new Color(14, 10, 8) * (0.62f * finalAlpha));
 
                 // In Smooth/Normal mode use crisp SpriteFont when available; in Pixel mode keep crisp retro pixel font!
                 bool drewSmoothFont = false;
@@ -512,9 +512,9 @@ namespace SDVMobileControls
                 Color ink = lightSurface
                     ? (new Color(38, 22, 12) * Math.Clamp(finalAlpha * 1.12f, 0.45f, 1.0f))
                     : (new Color(255, 250, 238) * Math.Clamp(finalAlpha * 1.12f, 0.45f, 1.0f));
-                // Label text shadow removed (zh build): offset dark copy
-                // under Chinese labels read as a heavy smudge.
-                Color shCol = Color.Transparent;
+                Color shCol = lightSurface
+                    ? (Color.White * (0.45f * finalAlpha))
+                    : (new Color(14, 10, 8) * (0.62f * finalAlpha));
 
                 bool drewSmoothFont = false;
                 if (style == 1)
@@ -582,8 +582,7 @@ namespace SDVMobileControls
         }
 
         /// <summary>
-        /// Draws text directly (no Utility.drawTextWithShadow: its shadow smudged Chinese labels)
-        /// using Game1.smallFont, transparently retrying
+        /// Draws text with Utility.drawTextWithShadow using Game1.smallFont, transparently retrying
         /// with ASCII-folded Vietnamese text when vanilla English SmallFont lacks Vietnamese glyphs.
         /// </summary>
         public static bool DrawSmallFontSafe(SpriteBatch sb, string text, Vector2 pos, Color color, float scale)
@@ -592,7 +591,7 @@ namespace SDVMobileControls
                 return false;
             try
             {
-                sb.DrawString(Game1.smallFont, text, pos, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f); // direct: no label shadow (zh build)
+                Utility.drawTextWithShadow(sb, text, Game1.smallFont, pos, color, scale);
                 return true;
             }
             catch
@@ -602,7 +601,7 @@ namespace SDVMobileControls
                 {
                     try
                     {
-                        sb.DrawString(Game1.smallFont, ascii, pos, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+                        Utility.drawTextWithShadow(sb, ascii, Game1.smallFont, pos, color, scale);
                         return true;
                     }
                     catch { }
@@ -772,7 +771,7 @@ namespace SDVMobileControls
             {
                 int fs = Math.Max(2, (int)(r.Width / 48f));
                 var shadowR = new Rectangle(r.X + px / 2, r.Y + px / 2, r.Width, r.Height);
-                bridge.DrawCenteredString(sb, pixel, label, shadowR, Color.Transparent, fs); // label shadow removed (zh build)
+                bridge.DrawCenteredString(sb, pixel, label, shadowR, new Color(16, 10, 6) * (pressed ? 0.70f : 0.42f), fs);
                 bridge.DrawCenteredString(sb, pixel, label, r, ink * (pressed ? 0.96f : 0.78f), fs);
             }
         }
