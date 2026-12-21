@@ -20,7 +20,7 @@ on:
       upstream_tag:
         description: "Upstream release tag to use as the base IPAs"
         required: true
-        default: "v3.0.14"
+        default: "v3.0.15"
   push:
     branches: [main]
     paths:
@@ -33,7 +33,7 @@ permissions:
   contents: write
 
 env:
-  UPSTREAM_TAG: ${{ inputs.upstream_tag || 'v3.0.14' }}
+  UPSTREAM_TAG: ${{ inputs.upstream_tag || 'v3.0.15' }}
   UPSTREAM_REPO: hanprm9-dot/Garden-Launcher-iOS
 
 jobs:
