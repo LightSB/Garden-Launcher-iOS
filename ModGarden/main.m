@@ -4338,19 +4338,6 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [langSeg addTarget:self action:@selector(languageSegChanged:) forControlEvents:UIControlEventValueChanged];
     [langRow addArrangedSubview:langSeg];
 
-    UIStackView *updRow = mkHStack(8);
-    [updRow addArrangedSubview:mkAnimatedIconBadge(@"bell.badge", kTintGreen, 28, SDVIconAnimNone)];
-    UIStackView *updTxt = mkVStack(1.5);
-    [updTxt addArrangedSubview:mkLabel(SDVL(@"New Version Prompt", @"Thông báo phiên bản mới"), 13.5, UIFontWeightMedium, kInkPrimary)];
-    [updTxt addArrangedSubview:mkLabel(SDVL(@"Check for a new Chinese-edition release at launch (off by default)", @"Kiểm tra bản tiếng Trung mới khi khởi động (mặc định tắt)"), 11.5, UIFontWeightRegular, kInkSecondary)];
-    [updRow addArrangedSubview:updTxt];
-    [updRow addArrangedSubview:[UIView new]];
-    UISwitch *updSw = [UISwitch new];
-    updSw.on = sdvUpdatePromptEnabled();
-    [updSw setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [updSw addTarget:self action:@selector(updatePromptSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-    [updRow addArrangedSubview:updSw];
-
     UIStackView *qsRow = mkHStack(8);
     [qsRow addArrangedSubview:mkAnimatedIconBadge(@"questionmark.circle.fill", kTintTeal, 28, SDVIconAnimNone)];
     [qsRow addArrangedSubview:mkLabel(SDVL(@"Quick Start & Gestures", @"Hướng dẫn nhanh & Cử chỉ"), 13.5, UIFontWeightMedium, kInkPrimary)];
@@ -4361,7 +4348,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         @"questionmark.circle.fill", kTintTeal)];
     [qsRow addArrangedSubview:[UIView new]];
 
-    [_pane addArrangedSubview:mkGroupedRows(@[topRow, langRow, updRow, qsRow], 48)];
+    [_pane addArrangedSubview:mkGroupedRows(@[topRow, langRow, qsRow], 48)];
 
     if (activeHp) {
         NSString *hpSha = [activeHp[@"sha256"] isKindOfClass:NSString.class] ? activeHp[@"sha256"] : @"";
@@ -4379,43 +4366,6 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         [_pane addArrangedSubview:mkGroupedCard(hpRow, UIEdgeInsetsMake(11, 14, 11, 14))];
     }
 
-    [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Links & Support", @"Liên kết & Hỗ trợ"))];
-    [_pane addArrangedSubview:mkGroupedRows(@[
-        [self mkCreditRow:SDVL(@"BUG REPORT", @"BÁO LỖI") name:SDVL(@"Report an Issue on GitHub", @"Báo lỗi trên GitHub Issues") detail:SDVL(@"Submit bug reports, crash logs, or feature requests.", @"Gửi báo lỗi, log lỗi hoặc đề xuất tính năng mới.") url:kSDVBugReportURL urlLabel:@"GitHub"],
-        [self mkCreditRow:SDVL(@"DONATE", @"ỦNG HỘ") name:SDVL(@"Support on Ko-fi", @"Ủng hộ qua Ko-fi") detail:SDVL(@"Optional donation to support open-source development.", @"Ủng hộ tự nguyện để tiếp lửa phát triển mã nguồn mở.") url:kSDVKofiDonateURL urlLabel:@"Ko-fi"],
-        [self mkCreditRow:SDVL(@"COMMUNITY", @"CỘNG ĐỒNG") name:SDVL(@"Discord Server", @"Máy chủ Discord") detail:SDVL(@"Join the community for Co-op, mod help & updates.", @"Tham gia cộng đồng trao đổi Co-op, hướng dẫn Mod & cập nhật.") url:sdvDiscordInviteURL() urlLabel:@"Discord"],
-        [self mkCreditRow:SDVL(@"SOURCE CODE", @"MÃ NGUỒN MỞ") name:@"Garden Launcher iOS" detail:SDVL(@"View releases, documentation, and MIT source code.", @"Xem bản phát hành, hướng dẫn và mã nguồn mở MIT.") url:kSDVGitHubRepoURL urlLabel:@"GitHub"]
-    ], 14)];
-
-    [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Open-Source Credits", @"Đội ngũ & Mã nguồn mở"))];
-    _creditCard = mkGroupedRows(@[
-        [self mkCreditRow:SDVL(@"ORIGINAL GAME", @"GAME GỐC") name:@"ConcernedApe (Eric Barone)" detail:SDVL(@"Creator of Stardew Valley. All rights belong to ConcernedApe LLC.", @"Tác giả Stardew Valley. Mọi bản quyền thuộc về ConcernedApe LLC.") url:@"https://www.stardewvalley.net" urlLabel:@"Web"],
-        [self mkCreditRow:SDVL(@"iOS PORT FOUNDATION (MIT)", @"NỀN TẢNG iOS PORT (MIT)") name:@"DeadAKJ — SDViosport" detail:SDVL(@".NET 8 iOS host, MonoGame & SMAPI runtime foundation.", @"Host .NET 8 iOS, MonoGame và nền tảng tích hợp SMAPI.") url:@"https://github.com/DeadAKJ/SDViosport" urlLabel:@"GitHub"],
-        [self mkCreditRow:SDVL(@"MOD LOADER (LGPL-3.0)", @"TRÌNH NẠP MOD (LGPL-3.0)") name:@"SMAPI — Pathoschild" detail:SDVL(@"Stardew Modding API and the NexusMods community.", @"Stardew Modding API và cộng đồng modder toàn cầu.") url:@"https://smapi.io" urlLabel:@"smapi.io"],
-        [self mkCreditRow:SDVL(@"CONTRIBUTOR · GAMEPAD & UX", @"ĐÓNG GÓP · TAY CẦM & UX") name:@"Nguyễn Ngọc Nguyên (Mudkip267)" detail:SDVL(@"CoreHaptics dual-motor rumble, UI Info Suite 2 & Seasonal Portrait fixes, cutscene SKIP, shop scroll & SoundBank audio.", @"Rung CoreHaptics 2 mô-tơ, tương thích UI Info Suite 2 & chân dung theo mùa, nút SKIP, cuộn Shop & âm thanh SoundBank.") url:@"https://github.com/Mudkip267/Garden-Launcher-iOS" urlLabel:@"GitHub"],
-        [self mkCreditRow:SDVL(@"LAUNCHER & MOD MANAGER (MIT)", @"LAUNCHER & MOD MANAGER (MIT)") name:@"Garden Launcher iOS (v" kSDVAppVersion @")" detail:SDVL(@"Global bilingual launcher for iOS / iPadOS 14–27+.", @"Launcher sạch song ngữ Anh/Việt cho iOS / iPadOS 14–27+.") url:kSDVGitHubRepoURL urlLabel:@"GitHub"]
-    ], 14);
-    [_pane addArrangedSubview:_creditCard];
-
-    [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Support the Developer", @"Ủng hộ tác giả game"))];
-    UIStackView *supBox = mkVStack(10);
-    UIStackView *supHdr = mkHStack(10);
-    [supHdr addArrangedSubview:mkAnimatedIconBadge(@"heart.fill", kTintPink, 28, SDVIconAnimNone)];
-    [supHdr addArrangedSubview:mkLabel(SDVL(@"Buy Stardew Valley to support ConcernedApe!", @"Mua game bản quyền để ủng hộ ConcernedApe!"), 14, UIFontWeightSemibold, kInkPrimary)];
-    [supBox addArrangedSubview:supHdr];
-
-    UIStackView *storeRow = mkHStack(8);
-    storeRow.distribution = UIStackViewDistributionFillEqually;
-    SDVAppleButton *appStoreBtn = mkIOSButton(@"App Store (iOS)", @"bag.fill", kTintBlue, UIColor.whiteColor, 13.5, UIEdgeInsetsMake(10, 10, 10, 10));
-    appStoreBtn.accessibilityValue = @"https://apps.apple.com/app/id1406710800";
-    [appStoreBtn addTarget:self action:@selector(openExternalLink:) forControlEvents:UIControlEventTouchUpInside];
-    SDVAppleButton *steamBtn = mkIOSButton(@"Steam (PC)", @"desktopcomputer", kBgCardSubtle, kInkPrimary, 13.5, UIEdgeInsetsMake(10, 10, 10, 10));
-    steamBtn.accessibilityValue = @"https://store.steampowered.com/app/413150/Stardew_Valley/";
-    [steamBtn addTarget:self action:@selector(openExternalLink:) forControlEvents:UIControlEventTouchUpInside];
-    [storeRow addArrangedSubview:appStoreBtn];
-    [storeRow addArrangedSubview:steamBtn];
-    [supBox addArrangedSubview:storeRow];
-    [_pane addArrangedSubview:mkGroupedCard(supBox, UIEdgeInsetsMake(12, 14, 12, 14))];
 }
 
 -(void)switchToCreditTab {
@@ -4575,12 +4525,6 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         sdvDismissLauncherUpdate(updId);
         [self renderAll:YES];
     }
-}
-
--(void)updatePromptSwitchChanged:(UISwitch *)sw {
-    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:kSDVUpdatePromptPrefKey];
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    if (sw.on) sdvCheckLauncherUpdate(NO, nil); // check once right away when turned on
 }
 
 -(void)manualCheckUpdateTapped {
