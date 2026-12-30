@@ -1,28 +1,28 @@
 {
-  "version": "3.0.15",
-  "build": 30015,
-  "min_ipa_build": 30015,
-  "date": "2026-12-21",
+  "version": "3.0.16",
+  "build": 30016,
+  "min_ipa_build": 30016,
+  "date": "2026-12-30",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/tag/zh-Hans-3.0.15",
-  "ipa_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.15/Garden-Launcher-3.0.15-iOS16-27-zh-Hans.ipa",
-  "ios14_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.15/Garden-Launcher-3.0.15-iOS14-15-zh-Hans.ipa",
-  "ios16_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.15/Garden-Launcher-3.0.15-iOS16-27-zh-Hans.ipa",
-  "ios26_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.15/Garden-Launcher-3.0.15-iOS16-27-zh-Hans.ipa",
-  "jit_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.15/Garden-Launcher-3.0.15-JIT-iOS16-27-zh-Hans.ipa",
+  "release_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/tag/zh-Hans-3.0.16",
+  "ipa_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.16/Garden-Launcher-3.0.16-iOS16-27-zh-Hans.ipa",
+  "ios14_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.16/Garden-Launcher-3.0.16-iOS14-15-zh-Hans.ipa",
+  "ios16_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.16/Garden-Launcher-3.0.16-iOS16-27-zh-Hans.ipa",
+  "ios26_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.16/Garden-Launcher-3.0.16-iOS16-27-zh-Hans.ipa",
+  "jit_url": "https://github.com/LightSB/Garden-Launcher-iOS/releases/download/zh-Hans-3.0.16/Garden-Launcher-3.0.16-JIT-iOS16-27-zh-Hans.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "• 修复数字选择菜单（如星露谷展览会转盘）不弹 iOS 键盘，支持点按输入与冷却重试。",
-    "• 修复丢出物品立刻吸回背包：标记丢弃者并加 2.5 秒回收冷却。",
-    "• JIT 版强制协作式 GC（MONO_THREADS_SUSPEND=coop）消除随机 SIGABRT 崩溃，优化 A13/A14 TXM 检测并加入镜像相对崩溃偏移。"
+    "• 修复蜗牛教授姜岛办事处（FieldOfficeMenu）触控捐赠：点一下化石自动进对应骨架槽，不再弹回背包。",
+    "• 修复姜岛海盗湾飞镖小游戏触控：对齐 ESC 点击区域、同步键盘/ESC 退出、保持瞄准坐标准确。",
+    "• 修复背景音乐模组加载 .ogg 时 OALSoundBuffer 除零崩溃（DivideByZeroException）。"
   ],
   "summary_en": [
-    "• Fixed missing iOS keyboard on NumberSelectionMenu (e.g. Stardew Valley Fair wheel) with direct tap-to-type and cooldown retry.",
-    "• Fixed dropped items immediately magnetizing back into inventory by tagging DroppedByPlayerID and applying a 2.5s return cooldown.",
-    "• Enforced cooperative GC (MONO_THREADS_SUSPEND=coop) on ARM64 JIT to eliminate random SIGABRT crashes, refined A13/A14 TXM detection, and added image-relative crash offsets."
+    "• Fixed Professor Snail's Island Field Office (FieldOfficeMenu) touch donations so 1-tap auto-donates fossils cleanly without snapping them back to the backpack.",
+    "• Fixed Ginger Island Pirate Cove Darts minigame touch controls: aligned uiScreen ESC hit-testing, synced SInputState keyboard/ESC quit, and preserved exact BackBuffer dart aim.",
+    "• Guarded OALSoundBuffer.BindDataBuffer against DivideByZeroException when background audio cue mods load .ogg tracks before OpenAL buffer state is ready."
   ],
   "summary_vi": [
     "• Sửa lỗi không hiện bàn phím iOS ở NumberSelectionMenu (vòng quay Hội chợ Stardew Valley), hỗ trợ chạm thẳng ô số và retry cooldown.",
